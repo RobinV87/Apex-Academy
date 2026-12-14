@@ -6,6 +6,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -127,6 +131,15 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun RaceArtwork(kind: Int, modifier: Modifier) {
+ val context = LocalContext.current
+ val artworkId = context.resources.getIdentifier("race_art_" + kind, "drawable", context.packageName)
+ if (artworkId != 0) {
+  Box(modifier) {
+   Image(painterResource(artworkId), contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+   if (kind == 0) Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color(0xEE101216), Color(0x77101216), Color.Transparent))))
+  }
+  return
+ }
  Canvas(modifier) {
   val w=size.width; val h=size.height
   val red=Color(0xFFFF304D); val steel=Color(0xFF8093A8)
