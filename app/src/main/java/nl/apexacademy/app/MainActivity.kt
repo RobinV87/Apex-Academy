@@ -44,6 +44,7 @@ class MainActivity : ComponentActivity() {
    var name by remember { mutableStateOf(prefs.getString("name", "") ?: "") }
    var dutch by remember { mutableStateOf(prefs.getBoolean("dutch", false)) }
    var dark by remember { mutableStateOf(prefs.getBoolean("dark", true)) }
+   var completed by remember { mutableStateOf(prefs.getStringSet("knowledge_completed", emptySet())?.toSet() ?: emptySet()) }
    var page by rememberSaveable { mutableStateOf(0) }
    fun tr(en: String, nl: String) = if (dutch) nl else en
    val labels = listOf(tr("Dashboard","Dashboard"),tr("Commentary Booth","Commentaarstudio"),tr("Race Knowledge","Racekennis"),tr("Strategy Lab","Strategielab"),tr("Media Centre","Mediacentrum"),tr("Settings","Instellingen"))
@@ -103,9 +104,9 @@ class MainActivity : ComponentActivity() {
          Card(Modifier.fillMaxWidth()) {
           Column(Modifier.padding(24.dp), verticalArrangement=Arrangement.spacedBy(12.dp)) {
            Text(tr("RECOMMENDED TRAINING","AANBEVOLEN TRAINING"), color=MaterialTheme.colorScheme.primary)
-           Text(tr("Your first race commentary","Je eerste raceverslag"), style=MaterialTheme.typography.headlineSmall)
-           Text(tr("Learn to describe an overtake and tell the story of a race.","Leer een inhaalactie te beschrijven en het verhaal van een race te vertellen."))
-           Button(onClick={page=1}) { Text(tr("View training","Bekijk training")) }
+           Text(tr("Race Knowledge Academy","Academie voor racekennis"), style=MaterialTheme.typography.headlineSmall)
+           Text(tr("Master flags, racing terms and race procedures.","Leer vlaggen, racetermen en raceprocedures."))
+           Button(onClick={page=2}) { Text(tr("View training","Bekijk training")) }
           }
          }
          Text(tr("Training centre","Trainingscentrum"), style=MaterialTheme.typography.titleLarge)
@@ -130,9 +131,14 @@ class MainActivity : ComponentActivity() {
          Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(20.dp), verticalArrangement=Arrangement.spacedBy(8.dp)) {
           Text(tr("Academy progress","Academievoortgang"), style=MaterialTheme.typography.titleLarge)
           Text(tr("Rookie commentator","Beginnend commentator"))
-          LinearProgressIndicator(progress={0f}, modifier=Modifier.fillMaxWidth())
-          Text(tr("Training modules are in development.","Trainingsmodules zijn in ontwikkeling."))
+          LinearProgressIndicator(progress={completed.intersect(knowledgeIds).size.toFloat()/knowledgeIds.size}, modifier=Modifier.fillMaxWidth())
+          Text("${completed.intersect(knowledgeIds).size} / ${knowledgeIds.size} " + tr("Race Knowledge lessons completed","Racekennislessen voltooid"))
          } }
+        } else if(page==2) {
+         KnowledgeAcademy(dutch, completed) { id ->
+          completed = completed + id
+          prefs.edit().putStringSet("knowledge_completed", completed).apply()
+         }
         } else if(page==5) {
          Text(labels[5], style=MaterialTheme.typography.headlineMedium)
          Text("Version " + packageManager.getPackageInfo(packageName, 0).versionName)
