@@ -40,6 +40,7 @@ class MainActivity : ComponentActivity() {
     Surface(Modifier.fillMaxSize()) {
      BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
       val wide = maxWidth >= 700.dp
+      val fourColumns = maxWidth >= 1050.dp
       val navigation: @Composable () -> Unit = {
        Text("APEX", color=MaterialTheme.colorScheme.primary, fontSize=30.sp, fontWeight=FontWeight.Black)
        Text("A C A D E M Y", fontSize=12.sp)
@@ -68,7 +69,7 @@ class MainActivity : ComponentActivity() {
          }
          Text(tr("Training centre","Trainingscentrum"), style=MaterialTheme.typography.titleLarge)
          val descriptions=listOf(tr("Find your voice","Vind je stem"),tr("Rules and flags","Regels en vlaggen"),tr("Think like an engineer","Denk als een engineer"),tr("Report the race","Versla de race"))
-         val groups = if(wide && maxWidth >= 1050.dp) listOf(1..4) else listOf(1..2,3..4)
+         val groups = if(fourColumns) listOf(1..4) else listOf(1..2,3..4)
          for(group in groups) {
           Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
            for(i in group) {
