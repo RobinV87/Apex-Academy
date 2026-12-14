@@ -51,3 +51,5 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk Apex-Academy.apk
           zip Apex-Academy.zip Apex-Academy.apk
           gh release create "v$APEX_VERSION_NAME" Apex-Academy.apk Apex-Academy.zip --target "$GITHUB_SHA" --generate-notes --title "Apex Academy $APEX_VERSION_NAME"
+
+# Persistent signing configured for release distribution.
