@@ -1,6 +1,14 @@
 package nl.apexacademy.app
 
 import android.os.Bundle
+import android.content.Intent
+import android.net.Uri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.net.URL
+import javax.net.ssl.HttpsURLConnection
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -39,6 +47,24 @@ class MainActivity : ComponentActivity() {
    var page by rememberSaveable { mutableStateOf(0) }
    fun tr(en: String, nl: String) = if (dutch) nl else en
    val labels = listOf(tr("Dashboard","Dashboard"),tr("Commentary Booth","Commentaarstudio"),tr("Race Knowledge","Racekennis"),tr("Strategy Lab","Strategielab"),tr("Media Centre","Mediacentrum"),tr("Settings","Instellingen"))
+   val scope = rememberCoroutineScope()
+   var update by remember { mutableStateOf<AcademyUpdate?>(null) }
+   var status by remember { mutableStateOf("") }
+   var checking by remember { mutableStateOf(false) }
+   fun checkUpdate() {
+    if (checking) return
+    checking = true
+    scope.launch {
+     try {
+      val installed = packageManager.getPackageInfo(packageName, 0).versionName ?: "0.1.0"
+      update = withContext(Dispatchers.IO) { findAcademyUpdate(installed) }
+      status = if (update == null) tr("No update available", "Geen update beschikbaar") else ""
+     } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+     catch (_: Exception) { status = tr("Update check unavailable", "Updatecontrole niet beschikbaar") }
+     finally { checking = false }
+    }
+   }
+   LaunchedEffect(Unit) { checkUpdate() }
    val red = Color(0xFFEF4055)
    MaterialTheme(colorScheme = if(dark) darkColorScheme(primary=red, background=Color(0xFF101216), surface=Color(0xFF20242C)) else lightColorScheme(primary=Color(0xFFB91C35))) {
     Surface(Modifier.fillMaxSize()) {
@@ -55,6 +81,17 @@ class MainActivity : ComponentActivity() {
       }
       val content: @Composable () -> Unit = {
        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement=Arrangement.spacedBy(16.dp)) {
+        update?.let { available ->
+         Card(Modifier.fillMaxWidth()) {
+          Column(Modifier.padding(16.dp), verticalArrangement=Arrangement.spacedBy(8.dp)) {
+           Text(tr("Update available", "Update beschikbaar") + " " + available.version, color=MaterialTheme.colorScheme.primary)
+           Text(available.notes.take(1600))
+           Button(onClick={
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(available.url)))
+           }) { Text(tr("Download update", "Download update")) }
+          }
+         }
+        }
         if(page==0) {
          Box(Modifier.fillMaxWidth().height(if(wide) 220.dp else 180.dp)) {
           RaceArtwork(0, Modifier.fillMaxSize())
@@ -98,6 +135,9 @@ class MainActivity : ComponentActivity() {
          } }
         } else if(page==5) {
          Text(labels[5], style=MaterialTheme.typography.headlineMedium)
+         Text("Version " + packageManager.getPackageInfo(packageName, 0).versionName)
+         Button(onClick={checkUpdate()}, enabled=!checking) { Text(if(checking) tr("Checking…","Controleren…") else tr("Check for updates","Controleer op updates")) }
+         if(status.isNotBlank()) Text(status)
          OutlinedTextField(value=name,onValueChange={name=it; prefs.edit().putString("name",it).apply()},label={Text(tr("Your name","Je naam"))},singleLine=true)
          Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
           FilterChip(selected=!dutch,onClick={dutch=false;prefs.edit().putBoolean("dutch",false).apply()},label={Text("English")})
@@ -182,4 +222,32 @@ private fun RaceArtwork(kind: Int, modifier: Modifier) {
   }
   if(kind==0) drawRect(Brush.horizontalGradient(listOf(Color(0xEE101216),Color(0x99101216),Color.Transparent)))
  }
+}
+
+private data class AcademyUpdate(val version: String, val notes: String, val url: String)
+private fun findAcademyUpdate(installed: String): AcademyUpdate? {
+ val connection = URL("https://api.github.com/repos/RobinV87/Apex-Academy/releases/latest").openConnection() as HttpsURLConnection
+ connection.connectTimeout = 8000
+ connection.readTimeout = 8000
+ connection.setRequestProperty("Accept", "application/vnd.github+json")
+ try {
+  if (connection.responseCode == 404) return null
+  check(connection.responseCode == 200)
+  val release = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+  val version = release.getString("tag_name").removePrefix("v")
+  fun parts(v: String) = v.split(".").map { it.toIntOrNull() ?: 0 }
+  val a = parts(version); val b = parts(installed)
+  val difference = (0 until maxOf(a.size,b.size)).map { a.getOrElse(it){0}.compareTo(b.getOrElse(it){0}) }.firstOrNull { it != 0 } ?: 0
+  if (difference <= 0) return null
+  val assets = release.getJSONArray("assets")
+  for (i in 0 until assets.length()) {
+   val asset = assets.getJSONObject(i)
+   if (asset.getString("name") == "Apex-Academy.apk") {
+    val url = asset.getString("browser_download_url")
+    if (url.startsWith("https://github.com/RobinV87/Apex-Academy/releases/download/"))
+     return AcademyUpdate(version, release.optString("body"), url)
+   }
+  }
+  return null
+ } finally { connection.disconnect() }
 }
