@@ -12,6 +12,7 @@ android {
    create("academy") {
     storeFile = file(System.getenv("APEX_KEYSTORE"))
     storePassword = System.getenv("APEX_STORE_PASSWORD")
+    storeType = "PKCS12"
     keyAlias = "apex"
     keyPassword = System.getenv("APEX_STORE_PASSWORD")
    }
