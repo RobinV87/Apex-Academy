@@ -5,6 +5,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -45,8 +51,13 @@ class MainActivity : ComponentActivity() {
       val content: @Composable () -> Unit = {
        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement=Arrangement.spacedBy(16.dp)) {
         if(page==0) {
-         Text(if(name.isBlank()) tr("Welcome to Apex Academy","Welkom bij Apex Academy") else tr("Welcome, ","Welkom, ")+name, style=MaterialTheme.typography.headlineMedium)
-         Text(tr("YOUR MOTORSPORT JOURNEY","JOUW MOTORSPORTREIS"), color=MaterialTheme.colorScheme.primary)
+         Box(Modifier.fillMaxWidth().height(if(wide) 220.dp else 180.dp)) {
+          RaceArtwork(0, Modifier.fillMaxSize())
+          Column(Modifier.align(Alignment.CenterStart).padding(20.dp)) {
+           Text(if(name.isBlank()) tr("Welcome to Apex Academy","Welkom bij Apex Academy") else tr("Welcome, ","Welkom, ")+name, color=Color.White, fontWeight=FontWeight.Black, fontSize=28.sp)
+           Text(tr("YOUR MOTORSPORT JOURNEY","JOUW MOTORSPORTREIS"), color=Color(0xFFFF6575))
+          }
+         }
          Card(Modifier.fillMaxWidth()) {
           Column(Modifier.padding(24.dp), verticalArrangement=Arrangement.spacedBy(12.dp)) {
            Text(tr("RECOMMENDED TRAINING","AANBEVOLEN TRAINING"), color=MaterialTheme.colorScheme.primary)
@@ -57,14 +68,18 @@ class MainActivity : ComponentActivity() {
          }
          Text(tr("Training centre","Trainingscentrum"), style=MaterialTheme.typography.titleLarge)
          val descriptions=listOf(tr("Find your voice","Vind je stem"),tr("Rules and flags","Regels en vlaggen"),tr("Think like an engineer","Denk als een engineer"),tr("Report the race","Versla de race"))
-         for(start in listOf(1,3)) {
+         val groups = if(wide && maxWidth >= 1050.dp) listOf(1..4) else listOf(1..2,3..4)
+         for(group in groups) {
           Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-           for(i in start..start+1) {
+           for(i in group) {
             Card(onClick={page=i}, modifier=Modifier.weight(1f)) {
-             Column(Modifier.padding(20.dp), verticalArrangement=Arrangement.spacedBy(8.dp)) {
+             Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+              RaceArtwork(i, Modifier.fillMaxWidth().height(112.dp))
+              Column(Modifier.padding(12.dp), verticalArrangement=Arrangement.spacedBy(8.dp)) {
               Text("0"+i, color=MaterialTheme.colorScheme.primary, fontWeight=FontWeight.Bold)
               Text(labels[i], style=MaterialTheme.typography.titleMedium)
               Text(descriptions[i-1])
+              }
              }
             }
            }
@@ -106,5 +121,51 @@ class MainActivity : ComponentActivity() {
     }
    }
   }
+ }
+}
+
+@Composable
+private fun RaceArtwork(kind: Int, modifier: Modifier) {
+ Canvas(modifier) {
+  val w=size.width; val h=size.height
+  val red=Color(0xFFFF304D); val steel=Color(0xFF8093A8)
+  drawRect(Brush.linearGradient(listOf(Color(0xFF10131C),Color(0xFF303C50),Color(0xFF151821))))
+  fun polygon(points: List<Offset>, color: Color) {
+   val p=Path().apply { moveTo(points.first().x,points.first().y); points.drop(1).forEach { lineTo(it.x,it.y) }; close() }; drawPath(p,color)
+  }
+  for(i in 0..7) drawLine(red.copy(alpha=.18f),Offset(w*.45f+i*w*.09f,0f),Offset(w*.15f+i*w*.12f,h),strokeWidth=2f)
+  when(kind) {
+   0 -> {
+    polygon(listOf(Offset(w*.43f,h),Offset(w*.74f,h*.38f),Offset(w*.83f,h*.38f),Offset(w,h)),Color(0xFF343842))
+    for(i in 0..5) drawLine(Color.White.copy(alpha=.6f),Offset(w*.78f,h*.45f+i*h*.1f),Offset(w*.78f,h*.48f+i*h*.1f),strokeWidth=3f+i)
+    val x=w*.79f; val y=h*.73f
+    for(dx in listOf(-.13f,.13f)) drawRoundRect(Color(0xFF08090C),Offset(x+dx*w-w*.045f,y-h*.13f),Size(w*.09f,h*.25f),androidx.compose.ui.geometry.CornerRadius(h*.035f))
+    polygon(listOf(Offset(x-w*.15f,y+h*.06f),Offset(x-w*.07f,y-h*.08f),Offset(x-w*.035f,y-h*.27f),Offset(x+w*.035f,y-h*.27f),Offset(x+w*.07f,y-h*.08f),Offset(x+w*.15f,y+h*.06f)),red)
+    drawOval(Color(0xFF111722),Offset(x-w*.035f,y-h*.19f),Size(w*.07f,h*.12f))
+    drawRect(red,Offset(x-w*.17f,y+h*.07f),Size(w*.34f,h*.035f))
+   }
+   1 -> {
+    drawRoundRect(steel,Offset(w*.42f,h*.12f),Size(w*.16f,h*.49f),androidx.compose.ui.geometry.CornerRadius(w*.08f))
+    for(i in 0..5) drawLine(Color(0xFF293342),Offset(w*.44f,h*(.18f+i*.055f)),Offset(w*.56f,h*(.18f+i*.055f)),2f)
+    drawArc(red,0f,180f,false,Offset(w*.34f,h*.23f),Size(w*.32f,h*.48f),style=androidx.compose.ui.graphics.drawscope.Stroke(5f))
+    drawLine(steel,Offset(w*.5f,h*.71f),Offset(w*.5f,h*.9f),5f)
+   }
+   2 -> {
+    for(a in 0..5) for(b in 0..3) drawRect(if((a+b)%2==0) Color.White else Color(0xFF151821),Offset(w*.22f+a*w*.105f,h*.15f+b*h*.15f),Size(w*.105f,h*.15f))
+    drawLine(steel,Offset(w*.22f,h*.12f),Offset(w*.22f,h*.94f),5f)
+   }
+   3 -> {
+    for(i in 0..4) drawLine(steel.copy(alpha=.3f),Offset(w*.1f,h*(.15f+i*.16f)),Offset(w*.9f,h*(.15f+i*.16f)),1f)
+    val values=listOf(.8f,.55f,.65f,.3f,.45f,.18f,.32f)
+    for(i in 0 until values.lastIndex) drawLine(red,Offset(w*(.1f+i*.13f),h*values[i]),Offset(w*(.1f+(i+1)*.13f),h*values[i+1]),4f)
+   }
+   4 -> {
+    drawRoundRect(steel,Offset(w*.24f,h*.25f),Size(w*.48f,h*.5f),androidx.compose.ui.geometry.CornerRadius(8f))
+    drawCircle(Color(0xFF111722),h*.19f,Offset(w*.48f,h*.5f))
+    drawCircle(red,h*.12f,Offset(w*.48f,h*.5f),style=androidx.compose.ui.graphics.drawscope.Stroke(4f))
+    polygon(listOf(Offset(w*.72f,h*.38f),Offset(w*.88f,h*.25f),Offset(w*.88f,h*.75f),Offset(w*.72f,h*.62f)),steel)
+   }
+  }
+  if(kind==0) drawRect(Brush.horizontalGradient(listOf(Color(0xEE101216),Color(0x99101216),Color.Transparent)))
  }
 }
