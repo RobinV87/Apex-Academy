@@ -45,7 +45,12 @@ jobs:
           test -n "$APEX_KEYSTORE_B64" && test -n "$APEX_STORE_PASSWORD" || { echo "Configure Apex signing secrets first"; exit 1; }
           echo "$APEX_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/apex.p12"
           echo "APEX_KEYSTORE=$RUNNER_TEMP/apex.p12" >> "$GITHUB_ENV"
-      - run: gradle --no-daemon assembleRelease
+      - name: Validate signing key before compilation
+        run: |
+          keytool -list -keystore "$APEX_KEYSTORE" -storetype PKCS12 -storepass:env APEX_STORE_PASSWORD -alias apex
+          keytool -importkeystore -srckeystore "$APEX_KEYSTORE" -srcstoretype PKCS12 -srcstorepass:env APEX_STORE_PASSWORD -srcalias apex -destkeystore "$RUNNER_TEMP/apex-validated.p12" -deststoretype PKCS12 -deststorepass:env APEX_STORE_PASSWORD -noprompt
+          echo "APEX_KEYSTORE=$RUNNER_TEMP/apex-validated.p12" >> "$GITHUB_ENV"
+      - run: gradle --no-daemon assembleRelease --stacktrace
       - name: Publish update
         run: |
           cp app/build/outputs/apk/release/app-release.apk Apex-Academy.apk
