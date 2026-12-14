@@ -6,7 +6,22 @@ plugins {
 android {
  namespace = "nl.apexacademy.app"
  compileSdk = 35
- defaultConfig { applicationId = "nl.apexacademy.app"; minSdk = 26; targetSdk = 35; versionCode = 1; versionName = "0.1.0" }
+ defaultConfig { applicationId = "nl.apexacademy.app"; minSdk = 26; targetSdk = 35; versionCode = (System.getenv("APEX_VERSION_CODE") ?: "1").toInt(); versionName = System.getenv("APEX_VERSION_NAME") ?: "0.1.0" }
+ signingConfigs {
+  if (System.getenv("APEX_KEYSTORE") != null) {
+   create("academy") {
+    storeFile = file(System.getenv("APEX_KEYSTORE"))
+    storePassword = System.getenv("APEX_STORE_PASSWORD")
+    keyAlias = "apex"
+    keyPassword = System.getenv("APEX_STORE_PASSWORD")
+   }
+  }
+ }
+ buildTypes {
+  release {
+   if (System.getenv("APEX_KEYSTORE") != null) signingConfig = signingConfigs.getByName("academy")
+  }
+ }
  buildFeatures { compose = true }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
  kotlinOptions { jvmTarget = "17" }
