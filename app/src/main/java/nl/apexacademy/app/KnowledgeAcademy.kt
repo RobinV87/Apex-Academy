@@ -68,13 +68,41 @@ private val lessons = listOf(
  Lesson("scenario_26",8,Bi("Neutralisation","Neutralisatie"),Bi("Relative time loss depends on the pace of cars remaining on track.","Relatief tijdverlies hangt af van het tempo van auto's op de baan."),Bi("Why might a pit stop cost less relative race time during neutralisation?","Waarom kan een pitstop relatief minder racetijd kosten tijdens neutralisatie?"),listOf(Bi("Cars on track are travelling more slowly","Auto's op de baan rijden langzamer"),Bi("Tyre changes become instantaneous","Bandenwissels worden onmiddellijk"),Bi("The pit lane speed limit disappears","De pitlimiet verdwijnt")),2),
  Lesson("scenario_27",9,Bi("Endurance","Endurance"),Bi("A stint is a continuous period of driving.","Een stint is een aaneengesloten rijperiode."),Bi("What is a driver stint?","Wat is een rijdersstint?"),listOf(Bi("A period of driving before a change or stop","Een rijperiode voor een wissel of stop"),Bi("The entire qualifying classification","De hele kwalificatieuitslag"),Bi("A marshal's shift only","Alleen een marshaldienst")),0),
  Lesson("scenario_28",9,Bi("Classes","Klassen"),Bi("Overall and class standings are different.","Algemene en klasseklassementen verschillen."),Bi("A prototype passes a GT car in a multiclass race. Does it necessarily gain a class position?","Een prototype passeert een GT-auto in een race met meerdere klassen. Wint het noodzakelijk een klassepositie?"),listOf(Bi("No, class positions compare cars in the same class","Nee, klasseposities vergelijken auto's in dezelfde klasse"),Bi("Yes, every pass gains a class position","Ja, elke inhaalactie wint een klassepositie"),Bi("Only if it happens in the pits","Alleen in de pits")),1),
- Lesson("scenario_29",9,Bi("Endurance pace","Endurancetempo"),Bi("Endurance rewards sustained performance and reliability.","Endurance beloont constante prestaties en betrouwbaarheid."),Bi("Why might a team choose a sustainable pace rather than maximum attack for every lap?","Waarom kiest een team mogelijk een houdbaar tempo in plaats van elke ronde maximaal aan te vallen?"),listOf(Bi("To manage tyres, fuel and reliability","Om banden, brandstof en betrouwbaarheid te beheren"),Bi("Because fastest laps never count","Omdat snelste ronden nooit tellen"),Bi("Because passing is forbidden in endurance","Omdat inhalen verboden is in endurance")),2)
+ Lesson("scenario_29",9,Bi("Endurance pace","Endurancetempo"),Bi("Endurance rewards sustained performance and reliability.","Endurance beloont constante prestaties en betrouwbaarheid."),Bi("Why might a team choose a sustainable pace rather than maximum attack for every lap?","Waarom kiest een team mogelijk een houdbaar tempo in plaats van elke ronde maximaal aan te vallen?"),listOf(Bi("To manage tyres, fuel and reliability","Om banden, brandstof en betrouwbaarheid te beheren"),Bi("Because fastest laps never count","Omdat snelste ronden nooit tellen"),Bi("Because passing is forbidden in endurance","Omdat inhalen verboden is in endurance")),2),
+ Lesson("expansion_0",0,Bi("White flag","Witte vlag"),Bi("A white flag can warn of a slow vehicle on the track.","Wit kan waarschuwen voor een langzaam voertuig op de baan."),Bi("What can a white flag warn about in circuit racing?","Waarvoor kan een witte vlag waarschuwen bij circuitracen?"),listOf(Bi("A slow vehicle ahead","Een langzaam voertuig verderop"),Bi("A slippery surface","Een glad oppervlak"),Bi("A session suspension","Een onderbroken sessie")),1),
+ Lesson("expansion_1",0,Bi("Black flag","Zwarte vlag"),Bi("A black flag directs the identified driver to stop as instructed.","Een zwarte vlag verplicht de genoemde coureur te stoppen volgens instructies."),Bi("A black flag is displayed with a car number. What should the commentator check?","Een zwarte vlag verschijnt met een autonummer. Wat controleert de commentator?"),listOf(Bi("The official instruction for that car","De officiële instructie voor die auto"),Bi("The fastest sector time","De snelste sectortijd"),Bi("The weather forecast","De weersverwachting")),2),
+ Lesson("expansion_2",1,Bi("Track limits","Baanlimieten"),Bi("A lap must comply with the applicable track limits rules.","Een ronde moet voldoen aan de geldende baanlimieten."),Bi("Why might a fast qualifying lap be deleted?","Waarom kan een snelle kwalificatieronde worden geschrapt?"),listOf(Bi("A track limits violation","Een overtreding van baanlimieten"),Bi("A slower previous lap","Een tragere vorige ronde"),Bi("A different tyre brand","Een ander bandenmerk")),1),
+ Lesson("expansion_3",1,Bi("Mechanical grip","Mechanische grip"),Bi("Mechanical grip does not depend solely on aerodynamic load.","Mechanische grip hangt niet alleen af van aerodynamische belasting."),Bi("Why can a car have good low-speed grip despite limited downforce?","Waarom kan een auto bij lage snelheid goede grip hebben ondanks weinig neerwaartse druk?"),listOf(Bi("Tyres and suspension provide mechanical grip","Banden en ophanging leveren mechanische grip"),Bi("Downforce is greatest when stationary","Neerwaartse druk is maximaal bij stilstand"),Bi("Drag increases tyre tread","Luchtweerstand vergroot bandenprofiel")),2),
+ Lesson("expansion_4",2,Bi("Out lap","Uitronde"),Bi("Clear track can help a driver prepare a timed lap.","Vrije baan kan helpen bij de voorbereiding van een snelle ronde."),Bi("Why might a qualifying driver leave a gap on an out lap?","Waarom laat een coureur tijdens een uitronde in kwalificatie een gat vallen?"),listOf(Bi("To find clear track for a timed lap","Om vrije baan te vinden voor een snelle ronde"),Bi("To complete a penalty automatically","Om automatisch een straf uit te zitten"),Bi("To shorten the circuit","Om het circuit te verkorten")),1),
+ Lesson("expansion_5",2,Bi("Parc fermé","Parc fermé"),Bi("Parc fermé rules restrict work according to the series.","Parc-ferméregels beperken werkzaamheden afhankelijk van de klasse."),Bi("Why should a team check parc fermé rules before changing setup after qualifying?","Waarom controleert een team parc-ferméregels voor een afstellingswijziging na kwalificatie?"),listOf(Bi("Some changes may be restricted","Sommige wijzigingen kunnen beperkt zijn"),Bi("Qualifying times always reset","Kwalificatietijden worden altijd gewist"),Bi("All setup changes are mandatory","Alle afstellingswijzigingen zijn verplicht")),2),
+ Lesson("expansion_6",3,Bi("Timing screen","Timing scherm"),Bi("Pit cycles can temporarily change the order.","Pitstopcycli kunnen de volgorde tijdelijk veranderen."),Bi("A timing screen shows a new leader during pit stops. What should you mention?","Een timingscherm toont een nieuwe leider tijdens pitstops. Wat vermeld je?"),listOf(Bi("Whether the leaders have stopped yet","Of de leiders al gestopt zijn"),Bi("Only the new leader's nationality","Alleen de nationaliteit van de nieuwe leider"),Bi("That the race is decided","Dat de race beslist is")),1),
+ Lesson("expansion_7",3,Bi("Context","Context"),Bi("Pace alone does not explain the whole strategy.","Tempo alleen verklaart niet de hele strategie."),Bi("Two drivers have similar lap times but one is saving fuel. Why is that relevant?","Twee coureurs rijden vergelijkbare rondetijden maar één spaart brandstof. Waarom is dat relevant?"),listOf(Bi("Their strategic options may differ","Hun strategische opties kunnen verschillen"),Bi("Their lap times must be invalid","Hun rondetijden moeten ongeldig zijn"),Bi("Fuel saving guarantees victory","Brandstof sparen garandeert winst")),2),
+ Lesson("expansion_8",4,Bi("Turn-in","Insturen"),Bi("Turn-in begins the cornering phase.","Insturen begint de bochtfase."),Bi("What is turn-in?","Wat is insturen?"),listOf(Bi("The point where steering into a corner begins","Het punt waar sturen naar de bocht begint"),Bi("The point where a pit stop ends","Het punt waar een pitstop eindigt"),Bi("The start of a straight-line speed trap","Het begin van een snelheidsmeting")),0),
+ Lesson("expansion_9",4,Bi("Kerbs","Kerbstones"),Bi("High kerbs can disturb tyre contact and balance.","Hoge kerbstones kunnen bandcontact en balans verstoren."),Bi("Why might a driver avoid a high kerb?","Waarom vermijdt een coureur mogelijk een hoge kerbstone?"),listOf(Bi("It can unsettle the car","Hij kan de auto uit balans brengen"),Bi("It always increases downforce","Hij verhoogt altijd neerwaartse druk"),Bi("It changes the race distance","Hij verandert de raceafstand")),1),
+ Lesson("expansion_10",4,Bi("Camber","Verkanting"),Bi("Road banking influences cornering grip.","Verkanting beïnvloedt grip in bochten."),Bi("Why can an off-camber corner be challenging?","Waarom kan een negatief verkante bocht lastig zijn?"),listOf(Bi("The surface slopes away from the turn","Het oppervlak helt van de bocht af"),Bi("The corner has no braking zone by definition","De bocht heeft per definitie geen remzone"),Bi("The car gains automatic traction control","De auto krijgt automatisch tractiecontrole")),2),
+ Lesson("expansion_11",5,Bi("Defensive line","Verdedigende lijn"),Bi("A defensive line protects track position within the rules.","Een verdedigende lijn beschermt baanpositie binnen de regels."),Bi("What is a defensive line intended to do?","Waarvoor dient een verdedigende lijn?"),listOf(Bi("Make passing more difficult","Inhalen moeilijker maken"),Bi("Increase pit lane speed","Pitstraatsnelheid verhogen"),Bi("End the race early","De race eerder beëindigen")),0),
+ Lesson("expansion_12",5,Bi("Overlap","Overlap"),Bi("Space and overlap matter when interpreting a battle.","Ruimte en overlap tellen bij het beoordelen van een duel."),Bi("Two cars enter a corner side by side. What should a commentator watch?","Twee auto's rijden naast elkaar een bocht in. Waar let een commentator op?"),listOf(Bi("Their available space and relative positions","Hun beschikbare ruimte en relatieve posities"),Bi("Only their fastest lap records","Alleen hun snelste ronderecords"),Bi("Only their fuel tank sizes","Alleen hun tankinhoud")),1),
+ Lesson("expansion_13",5,Bi("Traffic management","Verkeersbeheer"),Bi("Drivers balance potential gain against risk.","Coureurs wegen mogelijke winst af tegen risico."),Bi("Why might a driver delay a pass until after a narrow section?","Waarom stelt een coureur een inhaalactie mogelijk uit tot na een smal gedeelte?"),listOf(Bi("A later opportunity may carry less risk","Een latere kans kan minder risico geven"),Bi("Passing later always saves fuel","Later inhalen bespaart altijd brandstof"),Bi("Narrow sections never count toward lap time","Smalle stukken tellen nooit mee voor rondetijd")),2),
+ Lesson("expansion_14",6,Bi("Slicks","Slicks"),Bi("Slicks are designed primarily for dry conditions.","Slicks zijn vooral bedoeld voor droge omstandigheden."),Bi("What is a slick tyre?","Wat is een slickband?"),listOf(Bi("A tyre with a smooth tread surface","Een band met glad loopvlak"),Bi("A tyre with deep rain grooves","Een band met diepe regengroeven"),Bi("A tyre used only in the garage","Een band alleen voor de garage")),0),
+ Lesson("expansion_15",6,Bi("Aquaplaning","Aquaplaning"),Bi("A water layer can reduce tyre contact dramatically.","Een waterlaag kan bandcontact sterk verminderen."),Bi("What happens during aquaplaning?","Wat gebeurt er bij aquaplaning?"),listOf(Bi("Water separates the tyre from the road","Water scheidt de band van het wegdek"),Bi("The tyre becomes a slick instantly","De band wordt direct een slick"),Bi("The suspension locks permanently","De ophanging blokkeert permanent")),1),
+ Lesson("expansion_16",6,Bi("Tyre degradation","Bandendegradatie"),Bi("Compare several observations before attributing pace loss.","Vergelijk meerdere waarnemingen voordat je tempoverlies verklaart."),Bi("Why is a sudden drop in lap pace not proof of tyre degradation?","Waarom bewijst plotseling tempoverlies geen bandendegradatie?"),listOf(Bi("Traffic or changing conditions can also slow a car","Verkeer of veranderende omstandigheden kunnen ook vertragen"),Bi("Tyres cannot lose performance","Banden kunnen geen prestaties verliezen"),Bi("Lap times never reflect grip","Rondetijden weerspiegelen nooit grip")),2),
+ Lesson("expansion_17",7,Bi("Pit box","Pitbox"),Bi("Teams use designated service areas.","Teams gebruiken toegewezen serviceplaatsen."),Bi("Where does a team normally service its car during a pit stop?","Waar verzorgt een team normaal zijn auto tijdens een pitstop?"),listOf(Bi("Its designated pit box","De toegewezen pitbox"),Bi("The starting grid during racing","De startopstelling tijdens de race"),Bi("Any corner of the circuit","Elke bocht van het circuit")),0),
+ Lesson("expansion_18",7,Bi("Overcut","Overcut"),Bi("An overcut can work when staying out provides better relative pace.","Een overcut kan werken wanneer buiten blijven relatief beter tempo geeft."),Bi("What is the idea behind an overcut?","Wat is het idee achter een overcut?"),listOf(Bi("Stay out longer and gain time before stopping","Langer buiten blijven en tijd winnen voor de stop"),Bi("Stop twice on the same lap","Twee keer stoppen in dezelfde ronde"),Bi("Skip all required stops","Alle verplichte stops overslaan")),1),
+ Lesson("expansion_19",7,Bi("Pit window","Pitvenster"),Bi("Pit timing depends on more than tyre life.","Pittiming hangt af van meer dan bandenlevensduur."),Bi("Why might a team stop before its ideal tyre change lap?","Waarom stopt een team mogelijk vóór de ideale bandenwisselronde?"),listOf(Bi("To exploit clear track or a favourable race situation","Om vrije baan of een gunstige racesituatie te benutten"),Bi("Because tyres must always be changed early","Omdat banden altijd vroeg gewisseld moeten worden"),Bi("Because pit windows eliminate strategy","Omdat pitvensters strategie uitsluiten")),2),
+ Lesson("expansion_20",8,Bi("Stewards","Sportcommissarissen"),Bi("Stewards adjudicate sporting matters under the regulations.","Sportcommissarissen beoordelen sportzaken volgens het reglement."),Bi("Who typically judges sporting rule infringements?","Wie beoordeelt doorgaans overtredingen van sportregels?"),listOf(Bi("The stewards","De sportcommissarissen"),Bi("The television director","De televisieregisseur"),Bi("The tyre supplier","De bandenleverancier")),0),
+ Lesson("expansion_21",8,Bi("Drive-through","Drive-through"),Bi("A drive-through is served according to the series rules.","Een drive-through wordt uitgevoerd volgens de klasseregels."),Bi("What does a drive-through penalty normally require?","Wat vereist een drive-throughstraf normaal?"),listOf(Bi("Driving through the pit lane without stopping for service","Door de pitstraat rijden zonder servicestop"),Bi("Stopping on the racing line","Stoppen op de racelijn"),Bi("Starting the next race last automatically","Automatisch als laatste starten in de volgende race")),1),
+ Lesson("expansion_22",8,Bi("Provisional results","Voorlopige uitslag"),Bi("Results can remain provisional pending official checks.","Uitslagen kunnen voorlopig blijven in afwachting van officiële controles."),Bi("Why can the finishing order change after the chequered flag?","Waarom kan de finishvolgorde veranderen na de geblokte vlag?"),listOf(Bi("Post-race decisions or technical checks","Besluiten of technische controles na de race"),Bi("The race automatically restarts","De race herstart automatisch"),Bi("The fastest lap always replaces the result","De snelste ronde vervangt altijd de uitslag")),2),
+ Lesson("expansion_23",9,Bi("Driver change","Rijderswissel"),Bi("Driver changes help manage fatigue and regulations.","Rijderswissels helpen vermoeidheid en reglementen te beheren."),Bi("Why do endurance teams use multiple drivers?","Waarom gebruiken enduranceteams meerdere coureurs?"),listOf(Bi("To share the driving workload","Om de rijbelasting te verdelen"),Bi("To change the car's class each lap","Om elke ronde van klasse te wisselen"),Bi("To avoid qualifying","Om kwalificatie te vermijden")),0),
+ Lesson("expansion_24",9,Bi("Class leader","Klasseleider"),Bi("Class standings compare entries within their class.","Klasseklassementen vergelijken deelnemers binnen hun klasse."),Bi("A GT car is tenth overall but first among GT cars. What is its class position?","Een GT-auto is tiende algemeen maar eerste onder GT-auto's. Wat is zijn klassepositie?"),listOf(Bi("First","Eerste"),Bi("Tenth","Tiende"),Bi("Second","Tweede")),1),
+ Lesson("expansion_25",9,Bi("Reliability","Betrouwbaarheid"),Bi("Endurance strategy balances repair time against future risk.","Endurancestrategie weegt reparatietijd af tegen toekomstig risico."),Bi("Why might a team repair minor damage during a scheduled stop?","Waarom repareert een team mogelijk kleine schade tijdens een geplande stop?"),listOf(Bi("To reduce the risk of a larger failure later","Om het risico op grotere problemen later te verminderen"),Bi("To guarantee the fastest lap","Om de snelste ronde te garanderen"),Bi("To reset the race clock","Om de raceklok te resetten")),2)
 )
 internal val knowledgeIds = lessons.map { it.id }.toSet()
 private val groups = listOf(Bi("Flags and signals","Vlaggen en signalen"),Bi("Racing terminology","Racetermen"),Bi("Race procedures","Raceprocedures"),Bi("Think like a commentator","Denk als commentator"),Bi("Cornering","Bochten"),Bi("Overtaking","Inhalen"),Bi("Tyres and weather","Banden en weer"),Bi("Pit stops","Pitstops"),Bi("Race control","Wedstrijdleiding"),Bi("GT and endurance","GT en endurance"))
 private val levels=listOf("Rookie","Pro","Expert")
-private data class SkillEvidence(val attempts:Int=0,val score:Int=0,val seen:Set<String> = emptySet()) {
- fun record(id:String, correct:Boolean):SkillEvidence = SkillEvidence(attempts+1,(score + if(correct) (if(id in seen) 3 else 15) else -12).coerceIn(0,100),seen+id)
+private data class SkillEvidence(val attempts:Int=0,val correct:Set<String> = emptySet(),val missed:Set<String> = emptySet()) {
+ val seen:Set<String> get()=correct+missed
+ fun score(total:Int):Int=if(total==0) 0 else correct.size*100/total
+ fun record(id:String, ok:Boolean):SkillEvidence=if(ok) SkillEvidence(attempts+1,correct+id,missed-id) else SkillEvidence(attempts+1,correct-id,missed+id)
 }
 @Composable
 private fun AcademyArt(name:String, modifier:Modifier){
@@ -89,8 +117,15 @@ internal fun KnowledgeAcademy(dutch:Boolean, completed:Set<String>, onComplete:(
  val context=androidx.compose.ui.platform.LocalContext.current
  val prefs=remember(context){context.getSharedPreferences("academy_skills_v1",android.content.Context.MODE_PRIVATE)}
  val evidence=remember { mutableStateMapOf<Int,SkillEvidence>().apply {
-  groups.indices.forEach { g -> put(g,SkillEvidence(prefs.getInt("attempts_$g",0),prefs.getInt("score_$g",0),prefs.getStringSet("seen_$g",emptySet())?.toSet() ?: emptySet())) }
+  groups.indices.forEach { g -> levels.indices.forEach { l ->
+   val key=g*3+l
+   put(key,SkillEvidence(prefs.getInt("v2_attempts_$key",0),prefs.getStringSet("v2_correct_$key",emptySet())?.toSet() ?: emptySet(),prefs.getStringSet("v2_missed_$key",emptySet())?.toSet() ?: emptySet()))
+  } }
  } }
+ fun skill(g:Int,l:Int)=evidence[g*3+l] ?: SkillEvidence()
+ fun score(g:Int,l:Int)=skill(g,l).score(lessons.count{it.group==g && it.level==l})
+ fun recommended(g:Int)=if(score(g,0)<80) 0 else if(score(g,1)<80) 1 else 2
+ fun overall(g:Int)=levels.indices.map{score(g,it)}.average().toInt()
  var session by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
  var cursor by rememberSaveable { mutableStateOf(0) }
  var answer by rememberSaveable { mutableStateOf(-1) }
@@ -98,12 +133,13 @@ internal fun KnowledgeAcademy(dutch:Boolean, completed:Set<String>, onComplete:(
  var teaching by rememberSaveable { mutableStateOf(false) }
  var hint by rememberSaveable { mutableStateOf(false) }
  fun start(pool:List<Lesson>, learn:Boolean){
-  session=ArrayList(pool.shuffled().take(5).map{it.id});cursor=0;answer=-1;correctCount=0;teaching=learn;hint=false
+  session=ArrayList(pool.shuffled().sortedBy{item->val e=skill(item.group,item.level); if(item.id in e.missed) 0 else if(item.id !in e.seen) 1 else 2}.take(5).map{it.id});cursor=0;answer=-1;correctCount=0;teaching=learn;hint=false
  }
  fun record(item:Lesson,correct:Boolean){
-  val next=(evidence[item.group] ?: SkillEvidence()).record(item.id,correct)
-  evidence[item.group]=next
-  prefs.edit().putInt("attempts_${item.group}",next.attempts).putInt("score_${item.group}",next.score).putStringSet("seen_${item.group}",next.seen).apply()
+  val key=item.group*3+item.level
+  val next=skill(item.group,item.level).record(item.id,correct)
+  evidence[key]=next
+  prefs.edit().putInt("v2_attempts_$key",next.attempts).putStringSet("v2_correct_$key",next.correct).putStringSet("v2_missed_$key",next.missed).apply()
  }
  var expanded by rememberSaveable { mutableStateOf(-1) }
  if(session.isEmpty()){
@@ -114,7 +150,7 @@ internal fun KnowledgeAcademy(dutch:Boolean, completed:Set<String>, onComplete:(
   }
   Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF202833)),modifier=Modifier.fillMaxWidth()){
    Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(16.dp)){
-    val overall=groups.indices.map{evidence[it]?.score ?: 0}.average().toInt()
+    val overall=groups.indices.map{overall(it)}.average().toInt()
     Box(Modifier.size(76.dp),contentAlignment=Alignment.Center){
      CircularProgressIndicator(progress={overall/100f},modifier=Modifier.fillMaxSize(),color=Color(0xFFFF4057),trackColor=Color(0xFF404854))
      Text("$overall%",color=Color.White,style=MaterialTheme.typography.titleLarge)
@@ -126,18 +162,19 @@ internal fun KnowledgeAcademy(dutch:Boolean, completed:Set<String>, onComplete:(
    }
   }
   Button(onClick={
-   val weakest=groups.indices.sortedBy{evidence[it]?.score ?: 0}
-   val pool=weakest.flatMap{g-> val skill=evidence[g] ?: SkillEvidence(); val level=if(skill.score>=75 && skill.seen.size>=3) 2 else if(skill.score>=35) 1 else 0; lessons.filter{it.group==g && it.level==level}.shuffled().take(2)}
+   val weakest=groups.indices.sortedBy{overall(it)}
+   val pool=weakest.flatMap{g-> lessons.filter{it.group==g && it.level==recommended(g)}.shuffled().take(2)}
    start(pool.take(5),false)
   },modifier=Modifier.fillMaxWidth(),colors=ButtonDefaults.buttonColors(containerColor=Color(0xFFD52B43),contentColor=Color.White)){Text(tr("Recommended practice","Aanbevolen oefening"))}
   OutlinedButton(onClick={start(lessons.filter{it.level==0},false)},modifier=Modifier.fillMaxWidth()){Text(tr("Mixed challenge","Gemengde uitdaging"))}
   Text(tr("Training topics","Trainingsthema’s"),style=MaterialTheme.typography.titleLarge)
   groups.forEachIndexed { g, group ->
-   val skill=evidence[g] ?: SkillEvidence()
+   val attempts=levels.indices.sumOf{skill(g,it).attempts}
+   val topicScore=overall(g)
    val label=when {
-    skill.attempts==0 -> tr("Not assessed yet","Nog niet beoordeeld")
-    skill.score>=75 && skill.seen.size>=3 -> tr("Strong fundamentals","Sterke basiskennis")
-    skill.score>=35 -> tr("Developing","In ontwikkeling")
+    attempts==0 -> tr("Not assessed yet","Nog niet beoordeeld")
+    topicScore>=75 -> tr("Strong fundamentals","Sterke basiskennis")
+    topicScore>=35 -> tr("Developing","In ontwikkeling")
     else -> tr("Building foundations","Basis opbouwen")
    }
    Card(onClick={expanded=if(expanded==g) -1 else g},modifier=Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=Color(0xFF202833))){
@@ -146,8 +183,8 @@ internal fun KnowledgeAcademy(dutch:Boolean, completed:Set<String>, onComplete:(
      Column(Modifier.weight(1f).padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
       Text(group.get(dutch),color=Color.White,style=MaterialTheme.typography.titleMedium)
       Text(label,color=Color(0xFFCFD5DF),style=MaterialTheme.typography.bodySmall)
-      LinearProgressIndicator(progress={skill.score/100f},modifier=Modifier.fillMaxWidth(),color=Color(0xFFFF4057),trackColor=Color(0xFF404854))
-      Text("${skill.score}%  ·  ${skill.attempts} "+tr("answers","antwoorden"),color=Color(0xFFCFD5DF),style=MaterialTheme.typography.labelSmall)
+      LinearProgressIndicator(progress={topicScore/100f},modifier=Modifier.fillMaxWidth(),color=Color(0xFFFF4057),trackColor=Color(0xFF404854))
+      Text("${topicScore}%  ·  ${attempts} "+tr("answers","antwoorden"),color=Color(0xFFCFD5DF),style=MaterialTheme.typography.labelSmall)
      }
      Text(if(expanded==g) "⌄" else "›",color=Color(0xFFFF4057),modifier=Modifier.padding(end=12.dp),style=MaterialTheme.typography.headlineSmall)
     }
@@ -155,7 +192,7 @@ internal fun KnowledgeAcademy(dutch:Boolean, completed:Set<String>, onComplete:(
      Button(onClick={start(lessons.filter{it.group==g && it.level==0},true)},modifier=Modifier.fillMaxWidth(),colors=ButtonDefaults.buttonColors(containerColor=Color(0xFFD52B43),contentColor=Color.White)){Text(tr("Learn fundamentals","Leer de basis"))}
      levels.forEachIndexed { level,name ->
       val pool=lessons.filter{it.group==g && it.level==level}
-      OutlinedButton(onClick={start(pool,false)},modifier=Modifier.fillMaxWidth(),enabled=pool.isNotEmpty()){Text("$name · ${pool.size} "+tr("questions","vragen"),color=Color.White)}
+      OutlinedButton(onClick={start(pool,false)},modifier=Modifier.fillMaxWidth(),enabled=pool.isNotEmpty()){Text("$name · ${score(g,level)}% · ${pool.size} "+tr("questions","vragen"),color=Color.White)}
      }
     }
    }
