@@ -49,12 +49,24 @@ internal fun CommentaryBooth(dutch:Boolean) {
  var seconds by remember { mutableStateOf(0L) }
  var status by remember { mutableStateOf("") }
  var assignment by remember { mutableStateOf(0) }
+ var tier by remember { mutableStateOf(0) }
+ var countdown by remember { mutableStateOf(0) }
+ var revision by remember { mutableStateOf(0) }
+ val tiers=listOf("Rookie","Pro","Expert")
  var tab by remember { mutableStateOf(0) }
  var amplitude by remember { mutableStateOf(0f) }
  val accent=Color(0xFFFF4055)
  val panel=Color(0xFF151922)
  val titles=listOf(tr("Free practice","Vrij oefenen"),tr("Opening lap","Openingsronde"),tr("Battle for position","Positieduel"),tr("Final lap","Laatste ronde"),tr("Changing weather","Veranderend weer"))
  val prompts=listOf(tr("Choose any GT7 replay and describe the action in your own words.","Kies een GT7-herhaling en beschrijf de actie in je eigen woorden."),tr("Introduce the race, identify the leaders and describe the start without guessing.","Introduceer de race, benoem de leiders en beschrijf de start zonder te gokken."),tr("Identify both drivers, explain the gap and describe an attempted pass.","Benoem beide coureurs, leg het gat uit en beschrijf een inhaalpoging."),tr("Build excitement, identify the stakes and confirm the result.","Bouw spanning op, benoem wat op het spel staat en bevestig de uitslag."),tr("Explain changing grip and possible strategy choices without claiming certainty.","Leg veranderende grip en mogelijke strategie uit zonder zekerheid te claimen."))
+ val coaching=listOf(
+  listOf(tr("Name the cars and describe one visible event.","Benoem de auto's en beschrijf één zichtbare gebeurtenis."),tr("Connect the action to the race situation.","Verbind de actie met de racesituatie."),tr("Build a coherent story, distinguish facts from analysis and summarise the stakes.","Bouw een samenhangend verhaal, onderscheid feiten van analyse en vat de belangen samen.")),
+  listOf(tr("Name the circuit and describe the start.","Benoem het circuit en beschrijf de start."),tr("Explain position changes and identify a developing battle.","Leg positiewisselingen uit en herken een opkomend duel."),tr("Compare starting strategies and explain their consequences without speculation as fact.","Vergelijk startstrategieën en leg gevolgen uit zonder speculatie als feit te brengen.")),
+  listOf(tr("Identify the attacker and defender.","Benoem de aanvaller en verdediger."),tr("Explain the racing lines and why a pass succeeds or fails.","Leg de racelijnen uit en waarom een actie slaagt of mislukt."),tr("Analyse the battle in the context of tyres, traffic and race objectives.","Analyseer het duel in de context van banden, verkeer en racedoelen.")),
+  listOf(tr("Identify the leader and announce the finish.","Benoem de leider en kondig de finish aan."),tr("Explain what is at stake and follow a second battle.","Leg uit wat op het spel staat en volg een tweede duel."),tr("Balance excitement with accurate classification and unresolved penalties.","Combineer spanning met een juiste uitslag en nog openstaande straffen.")),
+  listOf(tr("Describe visible rain and changes in grip.","Beschrijf zichtbare regen en veranderingen in grip."),tr("Compare drivers on different tyres.","Vergelijk coureurs op verschillende banden."),tr("Explain competing tyre strategies and uncertainty as conditions evolve.","Leg verschillende bandenstrategieën en onzekerheid uit terwijl omstandigheden veranderen."))
+ )
+ val cues=listOf(tr("Who is involved?","Wie is betrokken?"),tr("What changed?","Wat veranderde?"),tr("Why does it matter?","Waarom is het belangrijk?"),tr("What can you confirm?","Wat kun je bevestigen?"))
  fun stopPlayback() { player?.let { runCatching { it.release() } }; player=null; playing=null }
  fun finish(save:Boolean) {
   val active=recorder ?: return
@@ -65,7 +77,7 @@ internal fun CommentaryBooth(dutch:Boolean) {
   if(save && ok && file!=null && file.length()>0) {
    val target=File(folder,file.nameWithoutExtension+".m4a")
    if(file.renameTo(target)) {
-    prefs.edit().putInt(target.name+"_assignment",assignment).apply()
+    prefs.edit().putInt(target.name+"_assignment",assignment).putInt(target.name+"_tier",tier).putLong(target.name+"_seconds",seconds).apply()
     files=library(); selected=target; tab=1
     status=tr("Recording saved","Opname opgeslagen")
    } else { file.delete(); status=tr("Could not save recording","Opname opslaan mislukt") }
@@ -92,7 +104,10 @@ internal fun CommentaryBooth(dutch:Boolean) {
   }
  }
  val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-  if(granted) start() else status=tr("Microphone permission is needed to record.","Microfoontoegang is nodig om op te nemen.")
+  if(granted) countdown=3 else status=tr("Microphone permission is needed to record.","Microfoontoegang is nodig om op te nemen.")
+ }
+ LaunchedEffect(countdown) {
+  if(countdown>0) { delay(1000); if(countdown==1) { countdown=0; start() } else countdown-- }
  }
  LaunchedEffect(recorder) {
   while(recorder!=null) { seconds=(SystemClock.elapsedRealtime()-started)/1000; amplitude=runCatching { (recorder?.maxAmplitude ?: 0)/32767f }.getOrDefault(0f); delay(100) }
@@ -111,16 +126,19 @@ internal fun CommentaryBooth(dutch:Boolean) {
  }
  Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
   listOf(tr("Record","Opnemen"),tr("My recordings","Mijn opnames"),tr("Progress","Voortgang")).forEachIndexed { i,label ->
-   FilterChip(selected=tab==i,onClick={tab=i},enabled=recorder==null,label={Text(label)},colors=FilterChipDefaults.filterChipColors(selectedContainerColor=accent,selectedLabelColor=Color.White))
+   FilterChip(selected=tab==i,onClick={tab=i},enabled=recorder==null && countdown==0,label={Text(label)},colors=FilterChipDefaults.filterChipColors(selectedContainerColor=accent,selectedLabelColor=Color.White))
   }
  }
  if(tab==0) {
  Text(tr("Training assignment","Trainingsopdracht"),style=MaterialTheme.typography.titleLarge)
+ Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+  tiers.forEachIndexed { i,label -> FilterChip(selected=tier==i,onClick={tier=i},enabled=recorder==null && countdown==0,label={Text(label)}) }
+ }
  Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
   val art=listOf("free","opening","battle","final","weather")
   titles.forEachIndexed { i,title ->
    val shape=RoundedCornerShape(12.dp)
-   Box(Modifier.width(116.dp).height(150.dp).clip(shape).border(if(assignment==i) 2.dp else 1.dp,if(assignment==i) accent else Color(0xFF454B55),shape).clickable(enabled=recorder==null){assignment=i}) {
+   Box(Modifier.width(116.dp).height(150.dp).clip(shape).border(if(assignment==i) 2.dp else 1.dp,if(assignment==i) accent else Color(0xFF454B55),shape).clickable(enabled=recorder==null && countdown==0){assignment=i}) {
     BoothArt("booth_"+art[i],Modifier.fillMaxSize())
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent,Color(0xEE080B10)))))
     Text(title,color=Color.White,style=MaterialTheme.typography.titleSmall,modifier=Modifier.align(Alignment.BottomStart).padding(10.dp))
@@ -131,20 +149,25 @@ internal fun CommentaryBooth(dutch:Boolean) {
   Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
    Text(titles[assignment],color=accent,style=MaterialTheme.typography.titleLarge)
    Text(prompts[assignment])
+   Text(tr("Broadcast briefing","Uitzendbriefing"),style=MaterialTheme.typography.titleMedium)
+   Text(coaching[assignment][tier])
+   Text(tr("Suggested duration: ","Voorgestelde duur: ")+listOf("30–60 s","1–2 min","2–3 min")[tier])
    Text(tr("Use a race replay on another screen.","Gebruik een raceherhaling op een ander scherm."),color=Color(0xFFB8C0CC))
   }
  }
  Card(Modifier.fillMaxWidth().border(1.dp,accent,RoundedCornerShape(16.dp)),shape=RoundedCornerShape(16.dp),colors=CardDefaults.cardColors(containerColor=panel,contentColor=Color.White)) {
   Column(Modifier.padding(20.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)) {
-   Text(if(recorder!=null) tr("● ON AIR","● LIVE") else tr("STUDIO READY","STUDIO GEREED"),color=if(recorder!=null) accent else Color(0xFF55D98B))
-   Text("%02d:%02d".format(seconds/60,seconds%60),style=MaterialTheme.typography.displayMedium)
+   Text(if(recorder!=null) tr("● ON AIR","● LIVE") else if(countdown>0) tr("GET READY","MAAK JE KLAAR") else tr("STUDIO READY","STUDIO GEREED"),color=if(recorder!=null) accent else Color(0xFF55D98B))
+   Text(if(countdown>0) countdown.toString() else "%02d:%02d".format(seconds/60,seconds%60),style=MaterialTheme.typography.displayMedium)
    LinearProgressIndicator(progress={if(recorder!=null) amplitude.coerceIn(0f,1f) else 0f},modifier=Modifier.fillMaxWidth().height(8.dp),color=accent,trackColor=Color(0xFF303640))
    Button(onClick={
     if(recorder!=null) finish(true)
-    else if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) start()
+    else if(countdown>0) countdown=0
+    else if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) countdown=3
     else permission.launch(Manifest.permission.RECORD_AUDIO)
-   },modifier=Modifier.fillMaxWidth().height(54.dp),colors=ButtonDefaults.buttonColors(containerColor=accent,contentColor=Color.White)) { Text(if(recorder!=null) tr("■ Stop and save","■ Stop en sla op") else tr("● Start recording","● Start opname")) }
+   },modifier=Modifier.fillMaxWidth().height(54.dp),colors=ButtonDefaults.buttonColors(containerColor=accent,contentColor=Color.White)) { Text(if(recorder!=null) tr("■ Stop and save","■ Stop en sla op") else if(countdown>0) tr("Cancel countdown","Annuleer aftellen") else tr("● Start recording","● Start opname")) }
    if(recorder!=null) OutlinedButton(onClick={finish(false)}) { Text(tr("Discard recording","Verwijder opname")) }
+   if(recorder!=null) cues.forEach { Text(it,color=Color(0xFFB8C0CC)) }
    Text(tr("AAC audio • Private local storage","AAC-audio • Privé lokale opslag"),color=Color(0xFFB8C0CC))
   }
  }
@@ -153,8 +176,16 @@ internal fun CommentaryBooth(dutch:Boolean) {
  if(tab==2) {
   Text(tr("Studio progress","Studiovoortgang"),style=MaterialTheme.typography.titleLarge)
   Text("${files.size} "+tr("saved recordings","opgeslagen opnames"))
+  val refresh=revision
   val reviewed=files.count { file -> (0..3).all { prefs.getInt(file.name+"_score_"+it,0)>0 } }
   Text("$reviewed "+tr("completed self-assessments","voltooide zelfbeoordelingen"))
+  val skills=listOf(tr("Clarity","Duidelijkheid"),tr("Accuracy","Nauwkeurigheid"),tr("Pacing","Tempo"),tr("Enthusiasm","Enthousiasme"))
+  skills.forEachIndexed { i,label ->
+   val scores=files.map { prefs.getInt(it.name+"_score_"+i,0) }.filter { it>0 }
+   Text(label+" • "+if(scores.isEmpty()) tr("Not assessed","Niet beoordeeld") else "%.1f / 5".format(scores.average()))
+   LinearProgressIndicator(progress={if(scores.isEmpty()) 0f else scores.average().toFloat()/5f},modifier=Modifier.fillMaxWidth(),color=Color(0xFF55D98B))
+  }
+  Text(tr("Portfolio favourites","Portfoliofavorieten")+": "+files.count { prefs.getBoolean(it.name+"_favourite",false) })
  }
  if(tab==1 || tab==2) {
  Text(tr("Recording library","Opnamebibliotheek"),style=MaterialTheme.typography.titleLarge)
@@ -163,9 +194,12 @@ internal fun CommentaryBooth(dutch:Boolean) {
   Card(Modifier.fillMaxWidth()) {
    Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
     Text(titles.getOrElse(prefs.getInt(file.name+"_assignment",0)){titles[0]},style=MaterialTheme.typography.titleMedium)
+    Text(tiers.getOrElse(prefs.getInt(file.name+"_tier",0)){tiers[0]})
+    var favourite by remember(file.name) { mutableStateOf(prefs.getBoolean(file.name+"_favourite",false)) }
+    TextButton(onClick={favourite=!favourite;prefs.edit().putBoolean(file.name+"_favourite",favourite).apply();revision++}) { Text(if(favourite) tr("★ Portfolio favourite","★ Portfoliofavoriet") else tr("☆ Add to portfolio","☆ Voeg toe aan portfolio")) }
     Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(file.lastModified())))
     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-     Button(enabled=recorder==null,onClick={
+     Button(enabled=recorder==null && countdown==0,onClick={
       if(playing==file.name) stopPlayback() else {
        stopPlayback()
        val next=MediaPlayer()
@@ -179,7 +213,7 @@ internal fun CommentaryBooth(dutch:Boolean) {
      }) { Text(if(playing==file.name) tr("Stop","Stop") else tr("Play","Afspelen")) }
      OutlinedButton(onClick={selected=file}) { Text(tr("Review","Beoordeel")) }
     }
-    TextButton(onClick={deleteTarget=file},enabled=recorder==null) { Text(tr("Delete","Verwijder")) }
+    TextButton(onClick={deleteTarget=file},enabled=recorder==null && countdown==0) { Text(tr("Delete","Verwijder")) }
    }
   }
  }
@@ -193,8 +227,9 @@ internal fun CommentaryBooth(dutch:Boolean) {
      listOf(tr("Clarity","Duidelijkheid"),tr("Accuracy","Nauwkeurigheid"),tr("Pacing","Tempo"),tr("Enthusiasm","Enthousiasme")).forEachIndexed { index,label ->
       var score by remember { mutableStateOf(prefs.getInt(file.name+"_score_"+index,0)) }
       Text(label)
+      Text(listOf(tr("Could a listener understand who and what you meant?","Kon een luisteraar begrijpen wie en wat je bedoelde?"),tr("Did you distinguish confirmed facts from guesses?","Onderscheidde je bevestigde feiten van vermoedens?"),tr("Did you leave room for pauses and avoid rushing?","Liet je ruimte voor pauzes en voorkwam je haast?"),tr("Did your energy match the action naturally?","Paste je energie natuurlijk bij de actie?"))[index],style=MaterialTheme.typography.bodySmall)
       Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-       (1..5).forEach { n -> FilterChip(selected=score==n,onClick={score=n;prefs.edit().putInt(file.name+"_score_"+index,n).apply()},label={Text(n.toString())}) }
+       (1..5).forEach { n -> FilterChip(selected=score==n,onClick={score=n;prefs.edit().putInt(file.name+"_score_"+index,n).apply();revision++},label={Text(n.toString())}) }
       }
      }
      var notes by remember { mutableStateOf(prefs.getString(file.name+"_notes","") ?: "") }
