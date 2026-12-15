@@ -34,47 +34,90 @@ private val lessons = listOf(
 )
 internal val knowledgeIds = lessons.map { it.id }.toSet()
 private val groups = listOf(Bi("Flags and signals","Vlaggen en signalen"),Bi("Racing terminology","Racetermen"),Bi("Race procedures","Raceprocedures"),Bi("Think like a commentator","Denk als commentator"))
+private data class SkillEvidence(val attempts:Int=0,val score:Int=0,val seen:Set<String> = emptySet()) {
+ fun record(id:String, correct:Boolean):SkillEvidence = SkillEvidence(attempts+1,(score + if(correct) (if(id in seen) 3 else 15) else -12).coerceIn(0,100),seen+id)
+}
 @Composable
 internal fun KnowledgeAcademy(dutch:Boolean, completed:Set<String>, onComplete:(String)->Unit) {
  fun tr(en:String,nl:String)=if(dutch) nl else en
- var selected by rememberSaveable { mutableStateOf("") }
- var answer by rememberSaveable(selected) { mutableStateOf(-1) }
- val lesson=lessons.firstOrNull { it.id==selected }
- Text(tr("Motorsport Fundamentals","Basiskennis motorsport"),style=MaterialTheme.typography.headlineMedium)
- Text("${completed.intersect(knowledgeIds).size} / ${lessons.size} "+tr("lessons completed","lessen voltooid"))
- LinearProgressIndicator(progress={completed.intersect(knowledgeIds).size.toFloat()/lessons.size},modifier=Modifier.fillMaxWidth())
- if(lesson==null){
-  groups.forEachIndexed { index, group ->
-   Text(group.get(dutch),style=MaterialTheme.typography.titleLarge)
-   lessons.filter{it.group==index}.forEach { item ->
-    Card(onClick={selected=item.id},modifier=Modifier.fillMaxWidth()){
-     Column(Modifier.padding(16.dp)){
-      Text(item.title.get(dutch),style=MaterialTheme.typography.titleMedium)
-      Text(if(item.id in completed) tr("Completed · practise again","Voltooid · opnieuw oefenen") else tr("Start lesson","Start les"))
-     }
+ val context=androidx.compose.ui.platform.LocalContext.current
+ val prefs=remember(context){context.getSharedPreferences("academy_skills_v1",android.content.Context.MODE_PRIVATE)}
+ val evidence=remember { mutableStateMapOf<Int,SkillEvidence>().apply {
+  groups.indices.forEach { g -> put(g,SkillEvidence(prefs.getInt("attempts_$g",0),prefs.getInt("score_$g",0),prefs.getStringSet("seen_$g",emptySet())?.toSet() ?: emptySet())) }
+ } }
+ var session by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+ var cursor by rememberSaveable { mutableStateOf(0) }
+ var answer by rememberSaveable { mutableStateOf(-1) }
+ var correctCount by rememberSaveable { mutableStateOf(0) }
+ var teaching by rememberSaveable { mutableStateOf(false) }
+ var hint by rememberSaveable { mutableStateOf(false) }
+ fun start(pool:List<Lesson>, learn:Boolean){
+  session=ArrayList(pool.shuffled().take(5).map{it.id});cursor=0;answer=-1;correctCount=0;teaching=learn;hint=false
+ }
+ fun record(item:Lesson,correct:Boolean){
+  val next=(evidence[item.group] ?: SkillEvidence()).record(item.id,correct)
+  evidence[item.group]=next
+  prefs.edit().putInt("attempts_${item.group}",next.attempts).putInt("score_${item.group}",next.score).putStringSet("seen_${item.group}",next.seen).apply()
+ }
+ Text(tr("Race Knowledge Academy","Academie voor racekennis"),style=MaterialTheme.typography.headlineMedium)
+ if(session.isEmpty()){
+  Text(tr("Your skill profile","Jouw vaardigheidsprofiel"),style=MaterialTheme.typography.titleLarge)
+  Text(tr("Practise any topic. Your first answers help us understand what you know.","Oefen elk onderwerp. Je eerste antwoorden helpen ons begrijpen wat je weet."))
+  Button(onClick={
+   val weakest=groups.indices.sortedBy{evidence[it]?.score ?: 0}
+   val pool=weakest.flatMap{g->lessons.filter{it.group==g}.shuffled().take(2)}
+   start(pool.take(5),false)
+  },modifier=Modifier.fillMaxWidth()){Text(tr("Recommended practice","Aanbevolen oefening"))}
+  OutlinedButton(onClick={start(lessons,false)},modifier=Modifier.fillMaxWidth()){Text(tr("Mixed challenge","Gemengde uitdaging"))}
+  groups.forEachIndexed { g, group ->
+   val skill=evidence[g] ?: SkillEvidence()
+   val label=when {
+    skill.attempts==0 -> tr("Not assessed yet","Nog niet beoordeeld")
+    skill.score>=75 && skill.seen.size>=3 -> tr("Strong fundamentals","Sterke basiskennis")
+    skill.score>=35 -> tr("Developing","In ontwikkeling")
+    else -> tr("Building foundations","Basis opbouwen")
+   }
+   Card(Modifier.fillMaxWidth()){
+    Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+     Text(group.get(dutch),style=MaterialTheme.typography.titleLarge)
+     Text(label)
+     LinearProgressIndicator(progress={skill.score/100f},modifier=Modifier.fillMaxWidth())
+     Text("${skill.attempts} "+tr("assessed answers","beoordeelde antwoorden"))
+     Button(onClick={start(lessons.filter{it.group==g},true)},modifier=Modifier.fillMaxWidth()){Text(tr("Learn fundamentals","Leer de basis"))}
+     OutlinedButton(onClick={start(lessons.filter{it.group==g},false)},modifier=Modifier.fillMaxWidth()){Text(tr("Test my knowledge","Test mijn kennis"))}
     }
    }
   }
+ } else if(cursor>=session.size){
+  Text(tr("Session complete","Sessie voltooid"),style=MaterialTheme.typography.headlineSmall)
+  Text("$correctCount / ${session.size} "+tr("correct on first try","direct goed"))
+  Text(tr("Your skill profile has been updated. Keep practising!","Je vaardigheidsprofiel is bijgewerkt. Blijf oefenen!"))
+  Button(onClick={session=arrayListOf()}){Text(tr("Back to training","Terug naar training"))}
  } else {
-  TextButton(onClick={selected=""}){Text(tr("All lessons","Alle lessen"))}
-  Text(lesson.title.get(dutch),style=MaterialTheme.typography.headlineSmall)
-  if(lesson.group==0) Canvas(Modifier.fillMaxWidth().height(100.dp)){
-   val x=size.width*.35f; val y=size.height*.12f; val w=size.width*.38f; val h=size.height*.65f
-   drawLine(Color.Gray,Offset(x,y),Offset(x,size.height),5f)
-   if(lesson.id=="finish"){
-    for(a in 0..5) for(b in 0..3) drawRect(if((a+b)%2==0) Color.White else Color.Black,Offset(x+a*w/6,y+b*h/4),Size(w/6,h/4))
-   } else drawRect(when(lesson.id){"yellow"->Color.Yellow;"green"->Color(0xFF22AA55);"red"->Color.Red;else->Color.Blue},Offset(x,y),Size(w,h))
-  }
-  Card(Modifier.fillMaxWidth()){Text(lesson.body.get(dutch),Modifier.padding(16.dp))}
-  Text(lesson.question.get(dutch),style=MaterialTheme.typography.titleMedium)
-  val order=remember(lesson.id){listOf(0,1,2).shuffled(kotlin.random.Random(lesson.id.hashCode()))}
+  val item=lessons.first{it.id==session[cursor]}
+  TextButton(onClick={session=arrayListOf()}){Text(tr("Back to training","Terug naar training"))}
+  Text("${cursor+1} / ${session.size}")
+  LinearProgressIndicator(progress={cursor.toFloat()/session.size},modifier=Modifier.fillMaxWidth())
+  Text(groups[item.group].get(dutch),style=MaterialTheme.typography.titleMedium)
+  if(teaching) Card(Modifier.fillMaxWidth()){Text(item.body.get(dutch),Modifier.padding(16.dp))}
+  Text(item.question.get(dutch),style=MaterialTheme.typography.headlineSmall)
+  val order=remember(session,cursor){listOf(0,1,2).shuffled()}
   order.forEach { index ->
-   OutlinedButton(onClick={answer=index;if(index==0)onComplete(lesson.id)},modifier=Modifier.fillMaxWidth(),enabled=answer!=0){Text(lesson.options[index].get(dutch))}
+   OutlinedButton(onClick={
+    answer=index
+    if(index==0){correctCount++;onComplete(item.id)}
+    if(!teaching && !hint) record(item,index==0)
+   },enabled=answer<0,modifier=Modifier.fillMaxWidth()){Text(item.options[index].get(dutch))}
+  }
+  if(answer<0 && !teaching){
+   TextButton(onClick={hint=true}){Text(tr("Show lesson","Toon les"))}
+   if(hint) Text(item.body.get(dutch))
   }
   if(answer>=0){
-   Text(if(answer==0)tr("Correct!","Correct!") else tr("Not quite. Try again.","Bijna. Probeer opnieuw."),color=MaterialTheme.colorScheme.primary)
-   if(answer==0) Text(lesson.body.get(dutch))
+   Text(if(answer==0)tr("Correct!","Correct!") else tr("Keep learning","Blijf leren"),color=MaterialTheme.colorScheme.primary)
+   if(answer!=0) Text(tr("Correct answer: ","Juiste antwoord: ")+item.options[0].get(dutch))
+   Text(item.body.get(dutch))
+   Button(onClick={cursor++;answer=-1;hint=false},modifier=Modifier.fillMaxWidth()){Text(tr("Continue","Verder"))}
   }
-  if(answer==0) Button(onClick={selected=lessons.getOrNull(lessons.indexOf(lesson)+1)?.id ?: ""}){Text(tr("Next lesson","Volgende les"))}
  }
 }
