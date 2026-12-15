@@ -468,6 +468,10 @@ private class RaceEngine(seed:Int,private val training:Int=0,private val totalLa
   return next!=a.tyre && (next.ordinal>=3 || a.tyre.ordinal>=3) && next.surface(wetness.average())-a.tyre.surface(wetness.average())>.10
  }
  var yellowUntil=0.0
+ private var safetyUntil=0.0
+ private var redUntil=0.0
+ val controlFlag:String get()=when{time<redUntil->"RED";time<safetyUntil->"VSC";time<yellowUntil->"YELLOW";else->"GREEN"}
+ private var previousControl="GREEN"
  val incidentLog=mutableListOf<String>()
  private fun incident(a:Agent,reason:String,nl:String,severity:Double):Agent {
   val damage=(a.damage+severity).coerceAtMost(1.0)
@@ -477,6 +481,8 @@ private class RaceEngine(seed:Int,private val training:Int=0,private val totalLa
   incidentLog.add("${time.toInt()}s • $message • severity ${severity}")
   while(incidentLog.size>40)incidentLog.removeAt(0)
   yellowUntil=maxOf(yellowUntil,time+if(retired)25.0 else 8.0)
+  if(retired || severity>=.55)safetyUntil=maxOf(safetyUntil,time+35.0)
+  if(severity>=.85)redUntil=maxOf(redUntil,time+15.0)
   offer("incident${a.id}-${time.toInt()}","INCIDENT","INCIDENT",message,name+": "+nl+if(retired) " • uitgevallen" else " • herstelt","Report the observed incident without assigning blame.","Beschrijf het incident zonder schuld toe te wijzen.",100)
   return a.copy(speed=0.0,damage=damage,recovery=if(retired)0.0 else 3.0+severity*12,retired=retired,overload=0.0,action=if(retired)"DNF" else "INCIDENT")
  }
@@ -564,6 +570,13 @@ private class RaceEngine(seed:Int,private val training:Int=0,private val totalLa
   if(complete)return
   time+=dt
   updateWeather(dt)
+  val control=controlFlag
+  if(control!=previousControl){
+   val en=when(control){"RED"->"Race suspended";"VSC"->"Virtual safety car deployed";"YELLOW"->"Yellow flag";else->"Green flag: racing resumes"}
+   val nl=when(control){"RED"->"Race onderbroken";"VSC"->"Virtuele safetycar ingezet";"YELLOW"->"Gele vlag";else->"Groene vlag: race hervat"}
+   offer("control-"+time.toInt(),control,control,en,nl,"Explain the race control decision.","Leg de beslissing van de wedstrijdleiding uit.",100)
+   previousControl=control
+  }
   val old=cars
   val proposed=old.map { a ->
    val d=grid[a.id]
@@ -602,11 +615,15 @@ private class RaceEngine(seed:Int,private val training:Int=0,private val totalLa
     val clear=old.none{b->b.id!=a.id && b.finishRank==0 && kotlin.math.abs(b.lane-alternate)<2.5 && (gap(a,b)<18 || gap(b,a)<12)}
     if(clear){target=alternate;action="ATTACK"}else{action="FOLLOW"}
    }
+   if(control!="GREEN"){target=a.lane;action=control}
    val lane=a.lane+(target-a.lane).coerceIn(-dt*2.8,dt*2.8)
    if(ahead!=null && g<maxOf(9.0,a.speed*.65) && kotlin.math.abs(ahead.lane-lane)<2.4){
     desired=minOf(desired,maxOf(0.0,ahead.speed+(g-7.0)*.7));if(action!="ATTACK")action="FOLLOW"
    }
-   if(time<yellowUntil){desired=minOf(desired,35.0);target=a.lane;action="YELLOW"}
+   if(control!="GREEN"){
+    desired=minOf(desired,when(control){"RED"->0.0;"VSC"->45.0;else->35.0})
+    action=control
+   }
    val speed=(a.speed+(desired-a.speed).coerceIn(-12*grip.coerceIn(.25,1.0)*dt,(5.5*machine.acceleration*(if(time<5) .9+(dna.launch-80)*.008 else 1.0))*dt)).coerceAtLeast(0.0)
    val ratio=speed/limit(a.distance,a.lane,grip).coerceAtLeast(1.0)
    val aquaplane=moisture>.65 && a.tyre.ordinal<3 && speed>55
@@ -630,6 +647,13 @@ private class RaceEngine(seed:Int,private val training:Int=0,private val totalLa
     candidate=if(time>5 && obstacle!=null && closing>8 && required>available+2 && gap(candidate,obstacle)<5.0)
      incident(a,"contact with "+grid[obstacle.id].name+" after insufficient braking distance","contact met "+grid[obstacle.id].name+" door onvoldoende remweg",(closing/35).coerceIn(.12,.95))
     else a.copy(speed=(a.speed-15*dt).coerceAtLeast(0.0),action="BLOCKED")
+   }
+   if(control!="GREEN"){
+    val front=old.filter{it.id!=a.id && !it.retired && it.finishRank==0 && it.recovery<=0 && it.pitRemaining<=0 && gap(a,it)>0.01}.minByOrNull{gap(a,it)}
+    if(front!=null){
+     val allowed=(gap(a,front)-.5).coerceAtLeast(0.0)
+     if(candidate.distance-a.distance>allowed)candidate=candidate.copy(distance=a.distance+allowed,speed=minOf(candidate.speed,allowed/dt))
+    }
    }
    accepted.add(candidate)
   }
@@ -706,7 +730,7 @@ private fun PhysicsRace(dutch:Boolean,mode:Int=0,onTelemetry:((org.json.JSONObje
  LaunchedEffect(engine){
   while(true){
    telemetryCallback?.invoke(org.json.JSONObject().apply{
-    put("circuit",engine.circuit.name);put("seed",seed);put("raceSeconds",engine.time);put("running",running);put("speedMultiplier",if(fast)4 else 1);put("rain",engine.rain);put("yellow",engine.time<engine.yellowUntil)
+    put("circuit",engine.circuit.name);put("seed",seed);put("raceSeconds",engine.time);put("running",running);put("speedMultiplier",if(fast)4 else 1);put("rain",engine.rain);put("yellow",engine.controlFlag=="YELLOW");put("raceControl",engine.controlFlag)
     put("cars",org.json.JSONArray().apply{engine.cars.forEach{a->put(org.json.JSONObject().apply{put("number",grid[a.id].number);put("distance",a.distance);put("lane",a.lane);put("speed",a.speed);put("tyre",a.tyre.label);put("retired",a.retired);put("finishRank",a.finishRank);put("pitRemaining",a.pitRemaining);put("action",a.action)})}})
     put("events",org.json.JSONArray().apply{engine.broadcast.forEach{e->put(org.json.JSONObject().apply{put("key",e.key);put("raceSeconds",e.at);put("en",e.en);put("nl",e.nl)})}})
    })
@@ -734,11 +758,11 @@ private fun PhysicsRace(dutch:Boolean,mode:Int=0,onTelemetry:((org.json.JSONObje
  }
  val flag=when{
   done || leader.finishRank>0->"CHEQUERED"
-  engine.time<engine.yellowUntil->"YELLOW"
+  engine.controlFlag!="GREEN"->engine.controlFlag
   engine.time==0.0->"GRID"
   else->"GREEN"
  }
- val flagColor=when(flag){"YELLOW"->Color(0xFFFFD84D);"GREEN"->Color(0xFF55D98B);else->Color.White}
+ val flagColor=when(flag){"YELLOW","VSC"->Color(0xFFFFD84D);"RED"->Color(0xFFFF4055);"GREEN"->Color(0xFF55D98B);else->Color.White}
  Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=Color(0xFF151922),contentColor=Color.White)){
   Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
    Canvas(Modifier.size(64.dp,40.dp)){
@@ -749,8 +773,8 @@ private fun PhysicsRace(dutch:Boolean,mode:Int=0,onTelemetry:((org.json.JSONObje
     }else drawRect(flagColor)
    }
    Column{
-    Text(when(flag){"CHEQUERED"->tr("CHEQUERED FLAG","GEVLOKTE VLAG");"YELLOW"->tr("YELLOW FLAG","GELE VLAG");"GRID"->tr("START GRID","STARTOPSTELLING");else->tr("GREEN FLAG","GROENE VLAG")},color=flagColor,fontWeight=FontWeight.Bold)
-    Text(when(flag){"CHEQUERED"->tr("Race finish • drivers finish individually","Finish • coureurs finishen individueel");"YELLOW"->tr("Danger • slow down, no overtaking","Gevaar • vertraag, niet inhalen");"GRID"->tr("Ready to start","Klaar voor de start");else->tr("Track clear • racing permitted","Baan vrij • racen toegestaan")},fontSize=12.sp)
+    Text(when(flag){"CHEQUERED"->tr("CHEQUERED FLAG","GEVLOKTE VLAG");"YELLOW"->tr("YELLOW FLAG","GELE VLAG");"RED"->tr("RED FLAG","RODE VLAG");"VSC"->"VIRTUAL SAFETY CAR";"GRID"->tr("START GRID","STARTOPSTELLING");else->tr("GREEN FLAG","GROENE VLAG")},color=flagColor,fontWeight=FontWeight.Bold)
+    Text(when(flag){"CHEQUERED"->tr("Race finish • drivers finish individually","Finish • coureurs finishen individueel");"YELLOW"->tr("Danger • slow down, no overtaking","Gevaar • vertraag, niet inhalen");"RED"->tr("Race suspended","Race onderbroken");"VSC"->tr("Reduced speed • no overtaking","Lagere snelheid • niet inhalen");"GRID"->tr("Ready to start","Klaar voor de start");else->tr("Track clear • racing permitted","Baan vrij • racen toegestaan")},fontSize=12.sp)
    }
   }
  }
