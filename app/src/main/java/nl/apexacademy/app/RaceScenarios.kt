@@ -354,7 +354,9 @@ private enum class RaceTyre(val grip:Double,val wearRate:Double,val label:String
  }
  fun degradation(w:Double)=wearRate*(if(this==INTERMEDIATE || this==WET)1+3*(1-w) else 1.0)
 }
-private data class Agent(val id:Int,val distance:Double,val speed:Double,val lane:Double,val target:Double,val action:String,val wear:Double=0.0,val tyre:RaceTyre=RaceTyre.MEDIUM,val stops:Int=0,val pitRemaining:Double=0.0,val pitLap:Int=-1,val damage:Double=0.0,val recovery:Double=0.0,val retired:Boolean=false,val overload:Double=0.0,val finishRank:Int=0,val pitDuration:Double=0.0)
+private fun pitTeam(id:Int):Int=when(grid[id].number){1,81->0;3,6->1;16,44->2;63,12->3;14,18->4;55,23->5;10,43->6;31,87->7;27,5->8;30,41->9;else->10}
+private fun pitGarage(id:Int)=.25+pitTeam(id)*.05
+private data class Agent(val id:Int,val distance:Double,val speed:Double,val lane:Double,val target:Double,val action:String,val wear:Double=0.0,val tyre:RaceTyre=RaceTyre.MEDIUM,val stops:Int=0,val pitRemaining:Double=0.0,val pitLap:Int=-1,val damage:Double=0.0,val recovery:Double=0.0,val retired:Boolean=false,val overload:Double=0.0,val finishRank:Int=0,val pitDuration:Double=0.0,val pitProgress:Double=0.0,val pitService:Double=0.0,val pitServiceTotal:Double=0.0)
 /* Circuit data: https://github.com/bacinger/f1-circuits
 Copyright (c) 2019-2025 Tomislav Bacinger
 
@@ -584,7 +586,23 @@ private class RaceEngine(seed:Int,private val training:Int=0,private val totalLa
    val machine=carDNA.getValue(d.number)
    if(a.retired || a.finishRank>0)return@map a
    if(a.recovery>0)return@map a.copy(recovery=(a.recovery-dt).coerceAtLeast(0.0),speed=0.0,action="RECOVER")
-   if(a.pitRemaining>0) return@map a.copy(pitRemaining=(a.pitRemaining-dt).coerceAtLeast(0.0),speed=0.0,action="PIT")
+   if(a.pitRemaining>0){
+    val garage=pitGarage(a.id)
+    val pitLength=length*.08
+    val speedLimit=80.0/3.6
+    val teammate=old.firstOrNull{it.id!=a.id && pitTeam(it.id)==pitTeam(a.id) && it.pitRemaining>0 && it.pitProgress>=garage-.0001 && it.pitService>0}
+    if(control=="RED")return@map a.copy(speed=0.0,action="PIT HOLD")
+    if(a.pitProgress>=garage-.0001 && a.pitService>0){
+     if(teammate!=null && (teammate.pitService<teammate.pitServiceTotal || (a.pitService==a.pitServiceTotal && teammate.id<a.id)))return@map a.copy(speed=0.0,action="STACK")
+     return@map a.copy(pitService=(a.pitService-dt).coerceAtLeast(0.0),speed=0.0,action="SERVICE")
+    }
+    val next=(a.pitProgress+speedLimit*dt/pitLength).coerceAtMost(if(a.pitService>0)garage else 1.0)
+    val blocked=old.any{it.id!=a.id && it.pitRemaining>0 && it.pitProgress>a.pitProgress && (it.pitProgress-next)*pitLength<6.0}
+    if(blocked)return@map a.copy(speed=0.0,action="PIT QUEUE")
+    val exitDistance=a.pitLap*length+length*.04
+    if(next>=1.0 && old.any{it.id!=a.id && !it.retired && it.finishRank==0 && it.pitRemaining<=0 && kotlin.math.abs(wrap(it.distance-exitDistance+length/2)-length/2)<18.0})return@map a.copy(speed=0.0,action="EXIT HOLD")
+    return@map a.copy(pitProgress=next,pitRemaining=if(next>=1.0)0.0 else 1.0,distance=if(next>=1.0)exitDistance else a.distance,speed=speedLimit,action=if(next<garage)"PIT IN" else "PIT OUT")
+   }
    val ahead=old.filter{it.id!=a.id && !it.retired && it.finishRank==0 && it.pitRemaining<=0 && kotlin.math.abs(it.lane-a.lane)<2.4 && gap(a,it)>0.01}.minByOrNull{gap(a,it)}
    val g=ahead?.let{gap(a,it)}?:length
    val moisture=water(a.distance)
@@ -663,7 +681,7 @@ private class RaceEngine(seed:Int,private val training:Int=0,private val totalLa
    val lap=kotlin.math.floor(p.distance/length).toInt()
    val crossed=lap>kotlin.math.floor(prior.distance/length).toInt()
    if(p.finishRank>0 || p.retired || p.recovery>0)p
-   else if(crossed && (lap>=totalLaps || finishCount>0)){
+   else if(crossed && prior.pitRemaining<=0 && (lap>=totalLaps || finishCount>0)){
     finishCount++
     offer("finish"+p.id,"CHEQUERED FLAG","GEVLOKTE VLAG",grid[p.id].name+" finishes P"+finishCount,grid[p.id].name+" finisht P"+finishCount,"Confirm the result.","Bevestig de uitslag.",100)
     p.copy(finishRank=finishCount,speed=0.0,action="FINISHED")
@@ -672,10 +690,10 @@ private class RaceEngine(seed:Int,private val training:Int=0,private val totalLa
     val next=if(wetness.average()>=.12 || p.tyre.ordinal>=3)preferredTyre(p) else if(p.tyre==RaceTyre.HARD)RaceTyre.MEDIUM else if(totalLaps-lap>8)RaceTyre.HARD else RaceTyre.MEDIUM
     offer("exit"+p.id+"-"+p.stops,"PIT EXIT","PIT UIT",grid[p.id].name+" rejoins on fresh "+next.name.lowercase()+" tyres.",grid[p.id].name+" keert terug op nieuwe "+next.label+"-banden.","Watch the gap after the stop.","Let op het verschil na de stop.",75)
     p.copy(tyre=next,wear=0.0,damage=0.0,action="RACE")
-   }else if(training==0 && crossed && lap>=1 && lap<totalLaps && p.stops<5 && (weatherMismatch(p) || p.damage>.2 || p.wear>=.55+(driverDNA.getValue(grid[p.id].number).strategy-90)*.003 || (p.stops==0 && lap>=totalLaps/2 && totalLaps>=6))){
-    val delay=18.0+random.nextDouble(2.0,4.0)
+   }else if(training==0 && finishCount==0 && control=="GREEN" && lap+1<totalLaps && lap>=0 && prior.distance<(lap+.96)*length && p.distance>=(lap+.96)*length && p.stops<5 && (weatherMismatch(p) || p.damage>.2 || p.wear>=.55+(driverDNA.getValue(grid[p.id].number).strategy-90)*.003 || (p.stops==0 && lap+1>=totalLaps/2 && totalLaps>=6))){
+    val service=2.1+random.nextDouble(0.0,1.3)+p.damage*8.0+if(random.nextDouble()<.04)random.nextDouble(2.0,5.0)else 0.0
     offer("pit"+p.id+"-"+lap,"PIT STOP","PITSTOP",grid[p.id].name+" pits after "+lap+" laps on "+p.tyre.name.lowercase()+" tyres.",grid[p.id].name+" maakt een pitstop na "+lap+" ronden op "+p.tyre.label+"-banden.","Follow the positions lost during the stop.","Volg het positieverlies tijdens de stop.",85)
-    p.copy(pitRemaining=delay,pitDuration=delay,stops=p.stops+1,pitLap=lap,speed=0.0,action="PIT")
+    p.copy(pitRemaining=1.0,pitProgress=0.0,pitService=service,pitServiceTotal=service,stops=p.stops+1,pitLap=lap+1,speed=80.0/3.6,action="PIT IN")
    }else p
   }.sortedWith(compareBy<Agent>{if(it.finishRank>0)0 else if(it.retired)2 else 1}.thenBy{if(it.finishRank>0)it.finishRank else 0}.thenByDescending{it.distance})
   cars.take(8).forEachIndexed{i,a->if(before.indexOfFirst{it.id==a.id}>i && time>1){
@@ -731,7 +749,7 @@ private fun PhysicsRace(dutch:Boolean,mode:Int=0,onTelemetry:((org.json.JSONObje
   while(true){
    telemetryCallback?.invoke(org.json.JSONObject().apply{
     put("circuit",engine.circuit.name);put("seed",seed);put("raceSeconds",engine.time);put("running",running);put("speedMultiplier",if(fast)4 else 1);put("rain",engine.rain);put("yellow",engine.controlFlag=="YELLOW");put("raceControl",engine.controlFlag)
-    put("cars",org.json.JSONArray().apply{engine.cars.forEach{a->put(org.json.JSONObject().apply{put("number",grid[a.id].number);put("distance",a.distance);put("lane",a.lane);put("speed",a.speed);put("tyre",a.tyre.label);put("retired",a.retired);put("finishRank",a.finishRank);put("pitRemaining",a.pitRemaining);put("action",a.action)})}})
+    put("cars",org.json.JSONArray().apply{engine.cars.forEach{a->put(org.json.JSONObject().apply{put("number",grid[a.id].number);put("distance",a.distance);put("lane",a.lane);put("speed",a.speed);put("tyre",a.tyre.label);put("retired",a.retired);put("finishRank",a.finishRank);put("pitRemaining",a.pitRemaining);put("pitProgress",a.pitProgress);put("pitService",a.pitService);put("action",a.action)})}})
     put("events",org.json.JSONArray().apply{engine.broadcast.forEach{e->put(org.json.JSONObject().apply{put("key",e.key);put("raceSeconds",e.at);put("en",e.en);put("nl",e.nl)})}})
    })
    delay(500)
@@ -810,7 +828,8 @@ private fun PhysicsRace(dutch:Boolean,mode:Int=0,onTelemetry:((org.json.JSONObje
     val pitBox=start+pitSide
     val pitPath=Path().apply{moveTo(pitEntry.x,pitEntry.y);lineTo(pitBox.x,pitBox.y);lineTo(pitExit.x,pitExit.y)}
     drawPath(pitPath,Color(0xFF35B6CE),style=Stroke(4.dp.toPx(),cap=StrokeCap.Round))
-    drawCircle(Color(0xFFFFC45B),4.dp.toPx(),pitBox)
+    fun pitPoint(t:Float):Offset=if(t<.5f)pitEntry+(pitBox-pitEntry)*(t*2) else pitBox+(pitExit-pitBox)*((t-.5f)*2)
+    for(team in 0..10){drawCircle(Color(0xFFFFC45B),2.dp.toPx(),pitPoint(.25f+team*.05f))}
     for(i in 0..5){
      val from=start+normal*((i-3)*2.dp.toPx())
      val to=from+normal*2.dp.toPx()
@@ -824,8 +843,7 @@ private fun PhysicsRace(dutch:Boolean,mode:Int=0,onTelemetry:((org.json.JSONObje
      val dist=(((a.distance%engine.length+engine.length)%engine.length)/engine.length).toFloat()*m.length
      val pos=m.getPosition(dist);val tangent=m.getTangent(dist)
      val lateral=Offset(-tangent.y,tangent.x)*(a.lane.toFloat()*.65.dp.toPx())
-     val progress=(1-a.pitRemaining/a.pitDuration.coerceAtLeast(1.0)).coerceIn(0.0,1.0).toFloat()
-     val center=if(a.pitRemaining<=0)pos+lateral else if(progress<.4f)pitEntry+(pitBox-pitEntry)*(progress/.4f) else if(progress<.6f)pitBox else pitBox+(pitExit-pitBox)*((progress-.6f)/.4f)
+     val center=if(a.pitRemaining<=0)pos+lateral else pitPoint(a.pitProgress.toFloat())
      val angle=kotlin.math.atan2(tangent.y,tangent.x)*180f/kotlin.math.PI.toFloat()
      val raceNumber=grid[a.id].number
      drawCircle(Color(0xFF080B10),5.5.dp.toPx(),center)
@@ -874,7 +892,7 @@ private fun PhysicsRace(dutch:Boolean,mode:Int=0,onTelemetry:((org.json.JSONObje
    Text(grid[a.id].name.substringAfterLast(" "),Modifier.weight(1.6f),color=Color.White,fontSize=13.sp)
    Text((a.speed*3.6).toInt().toString()+" km/h",Modifier.weight(1f),color=Color.White,fontSize=11.sp)
    Box(Modifier.size(19.dp).background(when(a.tyre){RaceTyre.SOFT->Color(0xFFFF4055);RaceTyre.MEDIUM->Color(0xFFFFD84D);RaceTyre.HARD->Color.White;RaceTyre.INTERMEDIATE->Color(0xFF55D98B);RaceTyre.WET->Color(0xFF65B9FF)},androidx.compose.foundation.shape.CircleShape),contentAlignment=Alignment.Center){Text(a.tyre.label,color=Color.Black,fontSize=10.sp,fontWeight=FontWeight.Bold)}
-   Text(if(a.finishRank>0)"FIN P"+a.finishRank else if(a.retired)"DNF" else if(a.recovery>0)"INCIDENT" else if(a.pitRemaining>0)"PIT "+a.pitRemaining.toInt()+"s" else if(a.damage>0)"DMG "+(a.damage*100).toInt()+"%" else (a.wear*100).toInt().toString()+"% / "+a.stops,Modifier.weight(1.1f),color=if(a.action=="ATTACK")Color(0xFF55D98B)else Color(0xFFABB5C4),fontSize=9.sp)
+   Text(if(a.finishRank>0)"FIN P"+a.finishRank else if(a.retired)"DNF" else if(a.recovery>0)"INCIDENT" else if(a.pitRemaining>0)a.action+if(a.action=="SERVICE")" "+a.pitService.toInt()+"s" else "" else if(a.damage>0)"DMG "+(a.damage*100).toInt()+"%" else (a.wear*100).toInt().toString()+"% / "+a.stops,Modifier.weight(1.1f),color=if(a.action=="ATTACK")Color(0xFF55D98B)else Color(0xFFABB5C4),fontSize=9.sp)
   }
  }
 
