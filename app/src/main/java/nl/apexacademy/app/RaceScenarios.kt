@@ -108,18 +108,18 @@ internal fun RaceScenarios(dutch:Boolean) {
  }
 }
 
-private data class SimDriver(val name:String,val pace:Int,val consistency:Int,val wet:Int,val car:Int)
+private data class SimDriver(val name:String,val pace:Int,val consistency:Int,val wet:Int,val car:Int,val number:Int)
 private val grid=listOf(
- SimDriver("Max Verstappen",98,97,99,94),SimDriver("Lando Norris",96,91,94,96),
- SimDriver("Oscar Piastri",95,94,91,96),SimDriver("Charles Leclerc",97,93,92,94),
- SimDriver("Lewis Hamilton",95,96,98,94),SimDriver("George Russell",95,93,94,93),
- SimDriver("Fernando Alonso",94,96,96,88),SimDriver("Carlos Sainz",93,94,91,87),
- SimDriver("Alex Albon",90,91,90,87),SimDriver("Pierre Gasly",90,90,91,86),
- SimDriver("Esteban Ocon",89,90,90,85),SimDriver("Nico Hülkenberg",90,92,88,84),
- SimDriver("Yuki Tsunoda",89,87,89,89),SimDriver("Lance Stroll",86,85,91,88),
- SimDriver("Oliver Bearman",87,85,86,85),SimDriver("Kimi Antonelli",90,85,90,93),
- SimDriver("Isack Hadjar",88,86,88,85),SimDriver("Liam Lawson",87,85,88,85),
- SimDriver("Gabriel Bortoleto",86,86,85,84),SimDriver("Jack Doohan",85,84,85,86)
+ SimDriver("Max Verstappen",98,97,99,94,1),SimDriver("Lando Norris",96,91,94,96,4),
+ SimDriver("Oscar Piastri",95,94,91,96,81),SimDriver("Charles Leclerc",97,93,92,94,16),
+ SimDriver("Lewis Hamilton",95,96,98,94,44),SimDriver("George Russell",95,93,94,93,63),
+ SimDriver("Fernando Alonso",94,96,96,88,14),SimDriver("Carlos Sainz",93,94,91,87,55),
+ SimDriver("Alex Albon",90,91,90,87,23),SimDriver("Pierre Gasly",90,90,91,86,10),
+ SimDriver("Esteban Ocon",89,90,90,85,31),SimDriver("Nico Hülkenberg",90,92,88,84,27),
+ SimDriver("Yuki Tsunoda",89,87,89,89,22),SimDriver("Lance Stroll",86,85,91,88,18),
+ SimDriver("Oliver Bearman",87,85,86,85,87),SimDriver("Kimi Antonelli",90,85,90,93,12),
+ SimDriver("Isack Hadjar",88,86,88,85,6),SimDriver("Liam Lawson",87,85,88,85,30),
+ SimDriver("Gabriel Bortoleto",86,86,85,84,5),SimDriver("Jack Doohan",85,84,85,86,7)
 )
 private data class SimEntry(val id:Int,val time:Double,val tyre:String="M",val age:Int=0,val retired:Boolean=false,val damage:Double=0.0,val stops:Int=0)
 private data class SimLap(val lap:Int,val entries:List<SimEntry>,val rain:Boolean,val sc:Int,val events:List<Pair<String,String>>)
@@ -473,14 +473,14 @@ private fun PhysicsRace(dutch:Boolean){
      val lateral=Offset(-tangent.y,tangent.x)*(a.lane.toFloat()*3.2.dp.toPx())
      val center=pos+lateral
      val angle=kotlin.math.atan2(tangent.y,tangent.x)*180f/kotlin.math.PI.toFloat()
-     val rank=cars.indexOfFirst{it.id==a.id}+1
+     val raceNumber=grid[a.id].number
      drawCircle(Color(0xFF080B10),7.5.dp.toPx(),center)
      drawCircle(palette[a.id%palette.size],6.5.dp.toPx(),center)
-     drawContext.canvas.nativeCanvas.drawText(rank.toString(),center.x,center.y+3.dp.toPx(),android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{color=android.graphics.Color.BLACK;textSize=9.sp.toPx();textAlign=android.graphics.Paint.Align.CENTER;isFakeBoldText=true})
+     drawContext.canvas.nativeCanvas.drawText(raceNumber.toString(),center.x,center.y+3.dp.toPx(),android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{color=android.graphics.Color.BLACK;textSize=9.sp.toPx();textAlign=android.graphics.Paint.Align.CENTER;isFakeBoldText=true})
 
     }
    }
-   Text(tr("Numbers show live race position","Nummers tonen actuele racepositie"),fontSize=12.sp)
+   Text(tr("Numbers show permanent 2025 race numbers","Nummers tonen vaste startnummers uit 2025"),fontSize=12.sp)
   }
  }
  Text(tr("LIVE EVENTS","LIVE GEBEURTENISSEN"),color=Color(0xFFFF4055),fontWeight=FontWeight.Bold)
@@ -488,7 +488,8 @@ private fun PhysicsRace(dutch:Boolean){
  if(engine.events.isEmpty())Text(tr("Watch the start and developing battles.","Bekijk de start en de duels."))
  cars.forEachIndexed{i,a->
   Row(Modifier.fillMaxWidth().background(if(i%2==0)Color(0xFF202630)else Color(0xFF151922)).padding(5.dp),verticalAlignment=Alignment.CenterVertically){
-   Box(Modifier.size(24.dp).background(palette[a.id%palette.size],androidx.compose.foundation.shape.CircleShape),contentAlignment=Alignment.Center){Text((i+1).toString(),color=Color.Black,fontSize=12.sp,fontWeight=FontWeight.Bold)}
+   Text("P"+(i+1),Modifier.width(30.dp),color=Color.White,fontSize=11.sp)
+   Box(Modifier.size(24.dp).background(palette[a.id%palette.size],androidx.compose.foundation.shape.CircleShape),contentAlignment=Alignment.Center){Text(grid[a.id].number.toString(),color=Color.Black,fontSize=12.sp,fontWeight=FontWeight.Bold)}
    Spacer(Modifier.width(6.dp))
    Text(grid[a.id].name.substringAfterLast(" "),Modifier.weight(1.6f),color=Color.White,fontSize=13.sp)
    Text((a.speed*3.6).toInt().toString()+" km/h",Modifier.weight(1f),color=Color.White,fontSize=11.sp)
