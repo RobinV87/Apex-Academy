@@ -447,14 +447,14 @@ private fun PhysicsRace(dutch:Boolean){
  Text("APEX LIVE / PHYSICS",color=Color(0xFFFF4055),fontWeight=FontWeight.Bold)
  Text(tr("Lap ","Ronde ")+((leader.distance/engine.length).toInt()+1).coerceIn(1,3)+" / 3  •  "+if(done) "FINISH" else if(running)"GREEN" else "PAUSED")
  Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-  Button(onClick={running=!running},enabled=!done){Text(if(running)tr("Pause","Pauze")else tr("Play","Start"))}
+  Button(onClick={running=!running},enabled=!done,colors=ButtonDefaults.buttonColors(containerColor=Color(0xFFFF4055),contentColor=Color.White)){Text(if(running)tr("Pause","Pauze")else tr("Play","Start"))}
   OutlinedButton(onClick={running=false;reset++}){Text(tr("Replay","Herhaal"))}
   TextButton(onClick={running=false;seed=kotlin.random.Random.nextInt(1,Int.MAX_VALUE)}){Text(tr("New","Nieuw"))}
   FilterChip(selected=fast,onClick={fast=!fast},label={Text("4×")})
  }
  Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=Color(0xFF151922),contentColor=Color.White)){
   Column(Modifier.padding(8.dp)){
-   Canvas(Modifier.fillMaxWidth().height(260.dp)){
+   Canvas(Modifier.fillMaxWidth().height(320.dp)){
     val w=size.width;val h=size.height
     val track=Path().apply{
      moveTo(w*.18f,h*.77f);lineTo(w*.70f,h*.77f)
@@ -464,25 +464,23 @@ private fun PhysicsRace(dutch:Boolean){
      lineTo(w*.39f,h*.48f);cubicTo(w*.48f,h*.58f,w*.32f,h*.63f,w*.18f,h*.60f)
      cubicTo(w*.04f,h*.57f,w*.04f,h*.77f,w*.18f,h*.77f);close()
     }
-    drawPath(track,Color(0xFF080B10),style=Stroke(27.dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round))
-    drawPath(track,Color(0xFF657181),style=Stroke(23.dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round))
+    drawPath(track,Color(0xFF080B10),style=Stroke(39.dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round))
+    drawPath(track,Color(0xFF657181),style=Stroke(35.dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round))
     val m=PathMeasure();m.setPath(track,true)
     cars.asReversed().forEach{a->
      val dist=(((a.distance%engine.length+engine.length)%engine.length)/engine.length).toFloat()*m.length
      val pos=m.getPosition(dist);val tangent=m.getTangent(dist)
-     val lateral=Offset(-tangent.y,tangent.x)*(a.lane.toFloat()*1.8.dp.toPx())
+     val lateral=Offset(-tangent.y,tangent.x)*(a.lane.toFloat()*3.2.dp.toPx())
      val center=pos+lateral
      val angle=kotlin.math.atan2(tangent.y,tangent.x)*180f/kotlin.math.PI.toFloat()
-     rotate(angle,center){
-      drawRect(Color.Black,center-Offset(5.dp.toPx(),4.dp.toPx()),Size(10.dp.toPx(),8.dp.toPx()))
-      drawRect(palette[a.id%palette.size],center-Offset(6.dp.toPx(),2.dp.toPx()),Size(12.dp.toPx(),4.dp.toPx()))
-     }
-     if(a.id==leader.id || a.action=="ATTACK" || a.action=="DEFEND"){
-      drawContext.canvas.nativeCanvas.drawText(grid[a.id].name.substringAfterLast(" ").take(3).uppercase(),center.x,center.y-7.dp.toPx(),android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{color=android.graphics.Color.WHITE;textSize=10.sp.toPx();textAlign=android.graphics.Paint.Align.CENTER})
-     }
+     val rank=cars.indexOfFirst{it.id==a.id}+1
+     drawCircle(Color(0xFF080B10),7.5.dp.toPx(),center)
+     drawCircle(palette[a.id%palette.size],6.5.dp.toPx(),center)
+     drawContext.canvas.nativeCanvas.drawText(rank.toString(),center.x,center.y+3.dp.toPx(),android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{color=android.graphics.Color.BLACK;textSize=9.sp.toPx();textAlign=android.graphics.Paint.Align.CENTER;isFakeBoldText=true})
+
     }
    }
-   Text(tr("Independent cars • tactical racing lines","Onafhankelijke auto's • tactische racelijnen"),fontSize=12.sp)
+   Text(tr("Numbers show live race position","Nummers tonen actuele racepositie"),fontSize=12.sp)
   }
  }
  Text(tr("LIVE EVENTS","LIVE GEBEURTENISSEN"),color=Color(0xFFFF4055),fontWeight=FontWeight.Bold)
@@ -490,7 +488,8 @@ private fun PhysicsRace(dutch:Boolean){
  if(engine.events.isEmpty())Text(tr("Watch the start and developing battles.","Bekijk de start en de duels."))
  cars.forEachIndexed{i,a->
   Row(Modifier.fillMaxWidth().background(if(i%2==0)Color(0xFF202630)else Color(0xFF151922)).padding(5.dp),verticalAlignment=Alignment.CenterVertically){
-   Text("P"+(i+1),Modifier.weight(.55f),color=Color.White,fontSize=12.sp)
+   Box(Modifier.size(24.dp).background(palette[a.id%palette.size],androidx.compose.foundation.shape.CircleShape),contentAlignment=Alignment.Center){Text((i+1).toString(),color=Color.Black,fontSize=12.sp,fontWeight=FontWeight.Bold)}
+   Spacer(Modifier.width(6.dp))
    Text(grid[a.id].name.substringAfterLast(" "),Modifier.weight(1.6f),color=Color.White,fontSize=13.sp)
    Text((a.speed*3.6).toInt().toString()+" km/h",Modifier.weight(1f),color=Color.White,fontSize=11.sp)
    Text(a.action,Modifier.weight(1.1f),color=if(a.action=="ATTACK")Color(0xFF55D98B)else Color(0xFFABB5C4),fontSize=9.sp)
