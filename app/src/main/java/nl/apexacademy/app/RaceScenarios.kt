@@ -427,7 +427,7 @@ private class RaceEngine(seed:Int,private val training:Int=0,private val totalLa
  val length=circuit.length
  private val geometry=TrackGeometry(length,circuit)
  private val random=kotlin.random.Random(seed)
- var cars=grid.indices.shuffled(random).mapIndexed { i,id -> Agent(id,-i/2*9.0,0.0,if(i%2==0)-3.0 else 3.0,if(i%2==0)-3.0 else 3.0,"GRID") }
+ var cars=grid.indices.map{it to (driverDNA.getValue(grid[it].number).qualifying+grid[it].car+random.nextDouble(-8.0,8.0))}.sortedByDescending{it.second}.map{it.first}.mapIndexed { i,id -> Agent(id,-i/2*9.0,0.0,if(i%2==0)-3.0 else 3.0,if(i%2==0)-3.0 else 3.0,"GRID") }
  init { cars=cars.map{it.copy(tyre=RaceTyre.values()[random.nextInt(3)])}; if(training==1) cars=cars.mapIndexed{i,a->a.copy(distance=length*.45-i*10.0,speed=42.0,lane=if(i==1)3.0 else -3.0,target=if(i==1)3.0 else -3.0)}; if(training==2) cars=cars.mapIndexed{i,a->a.copy(distance=length*.85-i*12.0,speed=48.0)} }
  var time=0.0
  var assistance=0
@@ -453,7 +453,7 @@ private class RaceEngine(seed:Int,private val training:Int=0,private val totalLa
  }
  private fun preferredTyre(a:Agent):RaceTyre {
   val w=wetness.average()
-  val bias=(grid[a.id].consistency-85)*.004
+  val bias=(90-driverDNA.getValue(grid[a.id].number).strategy)*.003
   return when {
    w>=.67+bias->RaceTyre.WET
    w>=.23+bias->RaceTyre.INTERMEDIATE
@@ -564,18 +564,21 @@ private class RaceEngine(seed:Int,private val training:Int=0,private val totalLa
   val old=cars
   val proposed=old.map { a ->
    val d=grid[a.id]
+   val dna=driverDNA.getValue(d.number)
+   val machine=carDNA.getValue(d.number)
    if(a.retired)return@map a
    if(a.recovery>0)return@map a.copy(recovery=(a.recovery-dt).coerceAtLeast(0.0),speed=0.0,action="RECOVER")
    if(a.pitRemaining>0) return@map a.copy(pitRemaining=(a.pitRemaining-dt).coerceAtLeast(0.0),speed=0.0,action="PIT")
-   val ahead=old.filter{it.id!=a.id && it.pitRemaining<=0 && kotlin.math.abs(it.lane-a.lane)<2.4 && gap(a,it)>0.01}.minByOrNull{gap(a,it)}
+   val ahead=old.filter{it.id!=a.id && !it.retired && it.pitRemaining<=0 && kotlin.math.abs(it.lane-a.lane)<2.4 && gap(a,it)>0.01}.minByOrNull{gap(a,it)}
    val g=ahead?.let{gap(a,it)}?:length
    val moisture=water(a.distance)
-   val grip=a.tyre.surface(moisture)*(1.0-a.wear*.35)
-   val base=limit(a.distance,a.lane,grip)*(0.88+(d.pace+d.car-170)*.004)*(1-a.damage*.45)
+   val wetSkill=1.0+moisture*(d.wet-90)*.004
+   val grip=a.tyre.surface(moisture)*(1.0-a.wear*.35)*machine.grip*wetSkill
+   val base=limit(a.distance,a.lane,grip)*(0.94+(d.pace-90)*.002)*machine.straight*(1-a.damage*.45)
    var desired=base
    for(k in 1..8){
     val look=k*20.0
-    val corner=limit(a.distance+look,a.lane,a.tyre.surface(water(a.distance+look))*(1-a.wear*.35))
+    val corner=limit(a.distance+look,a.lane,a.tyre.surface(water(a.distance+look))*(1-a.wear*.35)*machine.grip*wetSkill)
     desired=minOf(desired,kotlin.math.sqrt(corner*corner+2*10.0*grip*look*geometry.scale(a.distance+look/2,a.lane)))
    }
    if(ahead!=null && g in 9.0..45.0){
@@ -583,15 +586,15 @@ private class RaceEngine(seed:Int,private val training:Int=0,private val totalLa
    }
    var target=a.target
    var action=if(ahead!=null && g in 9.0..45.0 && limit(a.distance)>65)"SLIPSTREAM" else "RACE"
-   val aggression=(100-d.consistency)*.025+.75
-   val behind=old.filter{it.id!=a.id && it.pitRemaining<=0 && gap(it,a) in 7.0..22.0 && it.speed>a.speed+1.5}.minByOrNull{gap(it,a)}
+   val aggression=.65+(dna.aggression-80)*.025
+   val behind=old.filter{it.id!=a.id && !it.retired && it.pitRemaining<=0 && gap(it,a) in 7.0..(16.0+(dna.defence-80)*.4) && it.speed>a.speed+1.5}.minByOrNull{gap(it,a)}
    if(behind!=null && limit(a.distance)<65 && kotlin.math.abs(behind.lane-a.lane)>2.4 && gap(behind,a)>14){
     val defend=behind.lane.coerceIn(-3.8,3.8)
     if(old.none{b->b.id!=a.id && b.pitRemaining<=0 && kotlin.math.abs(b.lane-defend)<2.5 && minOf(gap(a,b),gap(b,a))<15}){
      target=defend;action="DEFEND"
     }
    }
-   if(ahead!=null && g<maxOf(14.0,a.speed*aggression) && desired>ahead.speed+0.4) {
+   if(ahead!=null && g<maxOf(14.0,a.speed*aggression) && desired>ahead.speed+(1.2-(dna.aggression-80)*.035)) {
     val alternate=if(a.lane<0)3.8 else -3.8
     val clear=old.none{b->b.id!=a.id && kotlin.math.abs(b.lane-alternate)<2.5 && (gap(a,b)<18 || gap(b,a)<12)}
     if(clear){target=alternate;action="ATTACK"}else{action="FOLLOW"}
@@ -601,12 +604,12 @@ private class RaceEngine(seed:Int,private val training:Int=0,private val totalLa
     desired=minOf(desired,maxOf(0.0,ahead.speed+(g-7.0)*.7));if(action!="ATTACK")action="FOLLOW"
    }
    if(time<yellowUntil){desired=minOf(desired,35.0);target=a.lane;action="YELLOW"}
-   val speed=(a.speed+(desired-a.speed).coerceIn(-12*grip.coerceIn(.25,1.0)*dt,(5.5+(d.car-85)*.12)*dt)).coerceAtLeast(0.0)
+   val speed=(a.speed+(desired-a.speed).coerceIn(-12*grip.coerceIn(.25,1.0)*dt,(5.5*machine.acceleration*(if(time<5) .9+(dna.launch-80)*.008 else 1.0))*dt)).coerceAtLeast(0.0)
    val ratio=speed/limit(a.distance,a.lane,grip).coerceAtLeast(1.0)
    val aquaplane=moisture>.65 && a.tyre.ordinal<3 && speed>55
    val overload=if(aquaplane || (kotlin.math.abs(geometry.bend(a.distance))>.001 && ratio>1.18)) a.overload+dt else (a.overload-dt*2).coerceAtLeast(0.0)
    if(time>5 && overload>0.45+(d.consistency-80).coerceAtLeast(0)*.025){return@map incident(a,if(aquaplane)"lost control on slicks in standing water" else "lost control after sustained cornering overload",if(aquaplane)"controle verloren op slicks in stilstaand water" else "controle verloren door te hoge bochtsnelheid",((ratio-1)*.65).coerceIn(.08,.85))}
-   a.copy(overload=overload,distance=advance(a,speed,lane,dt),speed=speed,lane=lane,target=target,action=action,wear=(a.wear+dt*(a.tyre.degradation(moisture)+speed*.000003)).coerceAtMost(1.0))
+   a.copy(overload=overload,distance=advance(a,speed,lane,dt),speed=speed,lane=lane,target=target,action=action,wear=(a.wear+dt*(a.tyre.degradation(moisture)+speed*.000003)*machine.wear*(1.0-(dna.tyreCare-90)*.012)).coerceAtMost(1.0))
   }
   // Reject moves into occupied space, including simultaneous lane changes.
   val accepted=mutableListOf<Agent>()
@@ -637,7 +640,7 @@ private class RaceEngine(seed:Int,private val training:Int=0,private val totalLa
     val next=if(wetness.average()>=.12 || p.tyre.ordinal>=3)preferredTyre(p) else if(p.tyre==RaceTyre.HARD)RaceTyre.MEDIUM else if(totalLaps-lap>8)RaceTyre.HARD else RaceTyre.MEDIUM
     offer("exit"+p.id+"-"+p.stops,"PIT EXIT","PIT UIT",grid[p.id].name+" rejoins on fresh "+next.name.lowercase()+" tyres.",grid[p.id].name+" keert terug op nieuwe "+next.label+"-banden.","Watch the gap after the stop.","Let op het verschil na de stop.",75)
     p.copy(tyre=next,wear=0.0,damage=0.0,action="RACE")
-   }else if(training==0 && crossed && lap>=1 && lap<totalLaps && p.stops<5 && (weatherMismatch(p) || p.damage>.2 || p.wear>=.55 || (p.stops==0 && lap>=totalLaps/2 && totalLaps>=6))){
+   }else if(training==0 && crossed && lap>=1 && lap<totalLaps && p.stops<5 && (weatherMismatch(p) || p.damage>.2 || p.wear>=.55+(driverDNA.getValue(grid[p.id].number).strategy-90)*.003 || (p.stops==0 && lap>=totalLaps/2 && totalLaps>=6))){
     val delay=18.0+random.nextDouble(2.0,4.0)
     offer("pit"+p.id+"-"+lap,"PIT STOP","PITSTOP",grid[p.id].name+" pits after "+lap+" laps on "+p.tyre.name.lowercase()+" tyres.",grid[p.id].name+" maakt een pitstop na "+lap+" ronden op "+p.tyre.label+"-banden.","Follow the positions lost during the stop.","Volg het positieverlies tijdens de stop.",85)
     p.copy(pitRemaining=delay,stops=p.stops+1,pitLap=lap,speed=0.0,action="PIT")
@@ -817,3 +820,55 @@ private fun PhysicsRace(dutch:Boolean,mode:Int=0,onTelemetry:((org.json.JSONObje
  if(engine.incidentLog.isNotEmpty()) { Text(tr("INCIDENT LOG","INCIDENTLOG"),fontWeight=FontWeight.Bold);engine.incidentLog.takeLast(4).forEach{Text(it,fontSize=11.sp)} }
  Text(tr("S/M/H/I/W = tyre compound • wear % / stops. Pit stops use a simplified time-loss model.","S/M/H = bandentype • slijtage % / stops. Pitstops gebruiken een vereenvoudigd tijdverliesmodel."),fontSize=11.sp)
 }
+
+// Provisional designer estimates, not measured F1 statistics. Calibrate against clean laps and teammate comparisons.
+private data class DriverDNA(val qualifying:Int,val aggression:Int,val defence:Int,val tyreCare:Int,val strategy:Int,val launch:Int)
+private val driverDNA=mapOf(
+3 to DriverDNA(98,97,96,94,96,95),
+1 to DriverDNA(97,89,90,92,91,89),
+81 to DriverDNA(96,93,92,93,94,92),
+16 to DriverDNA(99,92,91,91,93,91),
+44 to DriverDNA(96,91,95,99,97,94),
+63 to DriverDNA(97,90,94,94,94,93),
+14 to DriverDNA(95,94,99,98,99,96),
+55 to DriverDNA(94,87,94,96,97,93),
+23 to DriverDNA(92,87,95,93,94,91),
+10 to DriverDNA(92,88,91,91,92,90),
+31 to DriverDNA(91,94,95,90,90,91),
+27 to DriverDNA(94,86,92,93,93,90),
+41 to DriverDNA(88,90,86,85,85,87),
+18 to DriverDNA(87,85,87,88,87,91),
+87 to DriverDNA(89,91,88,87,87,88),
+12 to DriverDNA(94,92,88,88,89,89),
+6 to DriverDNA(91,92,89,89,88,90),
+30 to DriverDNA(89,95,92,87,88,89),
+5 to DriverDNA(89,87,89,90,90,88),
+43 to DriverDNA(89,92,87,86,87,88),
+11 to DriverDNA(91,90,94,97,94,92),
+77 to DriverDNA(94,84,89,92,94,89)
+)
+private data class CarDNA(val acceleration:Double,val straight:Double,val grip:Double,val wear:Double)
+private val carDNA=mapOf(
+1 to CarDNA(1.020,1.010,1.025,0.970),
+81 to CarDNA(1.020,1.010,1.025,0.970),
+3 to CarDNA(1.010,1.020,1.010,1.010),
+6 to CarDNA(1.010,1.020,1.010,1.010),
+16 to CarDNA(1.020,1.015,1.005,1.020),
+44 to CarDNA(1.020,1.015,1.005,1.020),
+63 to CarDNA(1.010,1.010,1.015,1.000),
+12 to CarDNA(1.010,1.010,1.015,1.000),
+14 to CarDNA(0.980,0.990,0.990,1.020),
+18 to CarDNA(0.980,0.990,0.990,1.020),
+55 to CarDNA(0.980,1.010,0.980,1.030),
+23 to CarDNA(0.980,1.010,0.980,1.030),
+10 to CarDNA(0.970,0.990,0.980,1.020),
+43 to CarDNA(0.970,0.990,0.980,1.020),
+31 to CarDNA(0.980,0.990,0.980,1.010),
+87 to CarDNA(0.980,0.990,0.980,1.010),
+27 to CarDNA(0.970,0.980,0.980,1.030),
+5 to CarDNA(0.970,0.980,0.980,1.030),
+30 to CarDNA(0.980,0.990,0.990,1.010),
+41 to CarDNA(0.980,0.990,0.990,1.010),
+11 to CarDNA(0.960,0.980,0.970,1.040),
+77 to CarDNA(0.960,0.980,0.970,1.040)
+)
