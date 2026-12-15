@@ -134,6 +134,8 @@ class MainActivity : ComponentActivity() {
           LinearProgressIndicator(progress={completed.intersect(knowledgeIds).size.toFloat()/knowledgeIds.size}, modifier=Modifier.fillMaxWidth())
           Text("${completed.intersect(knowledgeIds).size} / ${knowledgeIds.size} " + tr("Race Knowledge lessons completed","Racekennislessen voltooid"))
          } }
+        } else if(page==1) {
+         CommentaryBooth(dutch)
         } else if(page==2) {
          KnowledgeAcademy(dutch, completed) { id ->
           completed = completed + id
