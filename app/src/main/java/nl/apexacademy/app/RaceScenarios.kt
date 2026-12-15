@@ -1,6 +1,14 @@
 package nl.apexacademy.app
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.animation.core.animateFloatAsState
@@ -165,17 +173,29 @@ private fun DynamicRace(dutch:Boolean) {
  var storm by rememberSaveable { mutableStateOf(true) }
  var index by rememberSaveable { mutableStateOf(0) }
  var running by remember { mutableStateOf(false) }
- var fast by rememberSaveable { mutableStateOf(true) }
+ var fast by rememberSaveable { mutableStateOf(false) }
+ var phase by rememberSaveable { mutableStateOf(0f) }
  var profiles by rememberSaveable { mutableStateOf(false) }
  var setup by rememberSaveable { mutableStateOf(false) }
  var feedExpanded by rememberSaveable { mutableStateOf(false) }
  val frames=remember(seed,total,storm){simulate(seed,total,storm)}
  val current=frames[index.coerceIn(0,total)]
- LaunchedEffect(running,index,fast){if(running){delay(if(fast)2000L else 12000L);if(index<total)index++;if(index>=total)running=false}}
+ LaunchedEffect(running,index,fast,seed,total,storm){
+ if(running && index<total){
+  var last=SystemClock.elapsedRealtime()
+  while(phase<1f){
+   delay(33)
+   val now=SystemClock.elapsedRealtime()
+   phase=(phase+(now-last).toFloat()/(if(fast)2000f else 60000f)).coerceAtMost(1f)
+   last=now
+  }
+  phase=0f;index++;if(index>=total)running=false
+ }
+}
  val panel=Color(0xFF151922)
  val accent=Color(0xFFFF4055)
  val muted=Color(0xFFABB5C4)
- val progress by animateFloatAsState(index.toFloat()/total,label="raceProgress")
+ val progress by animateFloatAsState((index+phase)/total,label="raceProgress")
  val previous=frames[(index-1).coerceAtLeast(0)].entries
  val leader=current.entries.firstOrNull{!it.retired}?.time ?: 0.0
  Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=panel,contentColor=Color.White)) {
@@ -194,7 +214,7 @@ private fun DynamicRace(dutch:Boolean) {
    LinearProgressIndicator(progress={progress},modifier=Modifier.fillMaxWidth().height(4.dp),color=accent,trackColor=Color(0xFF343B49))
    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically){
     Button(onClick={running=!running},enabled=index<total,colors=ButtonDefaults.buttonColors(containerColor=accent,contentColor=Color.White),modifier=Modifier.weight(1f),contentPadding=PaddingValues(6.dp)){Text(if(running)tr("Pause","Pauze")else tr("Play","Start"))}
-    OutlinedButton(onClick={running=false;index++},enabled=index<total,modifier=Modifier.weight(1f),contentPadding=PaddingValues(6.dp)){Text(tr("Next lap","Volgende"))}
+    OutlinedButton(onClick={running=false;phase=0f;index++},enabled=index<total,modifier=Modifier.weight(1f),contentPadding=PaddingValues(6.dp)){Text(tr("Next lap","Volgende"))}
     TextButton(onClick={setup=!setup},contentPadding=PaddingValues(4.dp)){Text(tr("Setup","Instellen"),color=Color.White)}
    }
   }
@@ -204,18 +224,26 @@ private fun DynamicRace(dutch:Boolean) {
    Text("Seed: "+seed)
    Text(tr("Fictional 2025-inspired roster; estimated ratings.","Fictieve op 2025 geïnspireerde grid; geschatte ratings."))
    Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-    OutlinedButton(onClick={running=false;index=0}){Text(tr("Replay","Herhaal"))}
-    Button(onClick={running=false;index=0;seed=kotlin.random.Random.nextInt(1,Int.MAX_VALUE)}){Text(tr("New race","Nieuwe race"))}
+    OutlinedButton(onClick={running=false;phase=0f;index=0}){Text(tr("Replay","Herhaal"))}
+    Button(onClick={running=false;phase=0f;index=0;seed=kotlin.random.Random.nextInt(1,Int.MAX_VALUE)}){Text(tr("New race","Nieuwe race"))}
    }
    Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
-    FilterChip(selected=total==12,onClick={running=false;index=0;total=12},label={Text("12 laps")})
-    FilterChip(selected=total==25,onClick={running=false;index=0;total=25},label={Text("25 laps")})
-    FilterChip(selected=storm,onClick={running=false;index=0;storm=!storm},label={Text(tr("Rain test","Regentest"))})
+    FilterChip(selected=total==12,onClick={running=false;phase=0f;index=0;total=12},label={Text("12 laps")})
+    FilterChip(selected=total==25,onClick={running=false;phase=0f;index=0;total=25},label={Text("25 laps")})
+    FilterChip(selected=storm,onClick={running=false;phase=0f;index=0;storm=!storm},label={Text(tr("Rain test","Regentest"))})
    }
-   FilterChip(selected=fast,onClick={fast=!fast},label={Text(if(fast)"2s/lap" else "12s/lap")})
+   FilterChip(selected=fast,onClick={fast=!fast},label={Text(if(fast)"2s/lap" else "60s/lap")})
    TextButton(onClick={profiles=!profiles}){Text(tr("Driver simulation ratings","Simulatieratings coureurs"))}
    if(profiles)grid.forEach{d->Text(d.name+" • Pace "+d.pace+" • Consistency "+d.consistency+" • Wet "+d.wet+" • Car "+d.car)}
   }}
+ }
+ Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=panel,contentColor=Color.White)){
+  Column(Modifier.padding(10.dp)){
+   Text(tr("LIVE CIRCUIT • Training layout","LIVE CIRCUIT • Trainingsbaan"),color=muted,fontSize=12.sp,fontWeight=FontWeight.Bold)
+   LiveCircuit(current,frames[(index+1).coerceAtMost(total)],phase)
+   Text(tr("Illustrative positions • not GPS telemetry","Illustratieve posities • geen GPS-telemetrie"),color=muted,fontSize=10.sp)
+   Text(tr("Sector ","Sector ")+(if(index==total)3 else (phase*3).toInt().coerceIn(0,2)+1),fontWeight=FontWeight.Bold)
+  }
  }
  BoxWithConstraints(Modifier.fillMaxWidth()) {
   val wide=maxWidth>=650.dp
@@ -252,7 +280,9 @@ private fun DynamicRace(dutch:Boolean) {
    Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=panel,contentColor=Color.White)){
     Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
      Text(tr("RACE CONTROL / LIVE FEED","WEDSTRIJDLEIDING / LIVEFEED"),color=accent,fontWeight=FontWeight.Bold,fontSize=12.sp)
-     current.events.forEach{Text(if(dutch)it.second else it.first,fontSize=13.sp)}
+     val shown=current.events.take(if(index==total)current.events.size else (1+(phase*current.events.size).toInt()).coerceAtMost(current.events.size))
+     shown.takeLast(3).forEach{Text(if(dutch)it.second else it.first,fontSize=13.sp)}
+     if(current.events.size>3)Text(tr("Events this lap: ","Gebeurtenissen deze ronde: ")+shown.size+" / "+current.events.size,color=muted,fontSize=11.sp)
      val history=frames.take(index).asReversed().flatMap{lap->lap.events.map{lap.lap to it}}.filter{it.second.first!="Race continues; watch the gaps"}
      history.take(if(feedExpanded)30 else 3).forEach{(lap,event)->Text("L"+lap+"  "+if(dutch)event.second else event.first,color=muted,fontSize=11.sp)}
      if(history.size>3)TextButton(onClick={feedExpanded=!feedExpanded}){Text(if(feedExpanded)tr("Less","Minder")else tr("Event history","Gebeurtenissen"))}
@@ -264,5 +294,43 @@ private fun DynamicRace(dutch:Boolean) {
   }
   if(wide)Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){Column(Modifier.weight(1f)){tower()};Column(Modifier.weight(1f)){feed()}}
   else Column(verticalArrangement=Arrangement.spacedBy(8.dp)){feed();tower()}
+ }
+}
+
+@Composable
+private fun LiveCircuit(current:SimLap,next:SimLap,phase:Float){
+ val palette=listOf(Color(0xFF488AFF),Color(0xFFFF922E),Color(0xFFFF922E),Color(0xFFFF4055),Color(0xFFFF4055),Color(0xFF56DCCB),Color(0xFF56C68C),Color(0xFF80BFFF))
+ Canvas(Modifier.fillMaxWidth().height(220.dp)){
+  val w=size.width;val h=size.height
+  val track=Path().apply{
+   moveTo(w*.18f,h*.77f)
+   lineTo(w*.70f,h*.77f)
+   cubicTo(w*.92f,h*.77f,w*.96f,h*.55f,w*.82f,h*.46f)
+   lineTo(w*.63f,h*.35f)
+   cubicTo(w*.55f,h*.28f,w*.73f,h*.12f,w*.56f,h*.12f)
+   lineTo(w*.26f,h*.12f)
+   cubicTo(w*.08f,h*.12f,w*.08f,h*.30f,w*.23f,h*.38f)
+   lineTo(w*.39f,h*.48f)
+   cubicTo(w*.48f,h*.58f,w*.32f,h*.63f,w*.18f,h*.60f)
+   cubicTo(w*.04f,h*.57f,w*.04f,h*.77f,w*.18f,h*.77f)
+   close()
+  }
+  drawPath(track,Color(0xFF080B10),style=Stroke(16.dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round))
+  drawPath(track,Color(0xFF657181),style=Stroke(9.dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round))
+  val measure=PathMeasure();measure.setPath(track,true)
+  val lead=current.entries.firstOrNull{!it.retired}?.time?:0.0
+  val nextLead=next.entries.firstOrNull{!it.retired}?.time?:lead
+  current.entries.filter{!it.retired}.asReversed().forEach{e->
+   val target=next.entries.firstOrNull{it.id==e.id}?:e
+   val gap=e.time-lead
+   val endGap=if(target.retired)gap else target.time-nextLead
+   val fraction=phase-((gap+(endGap-gap)*phase)/90.0).toFloat()
+   val distance=((fraction%1f+1f)%1f)*measure.length
+   val pos=measure.getPosition(distance)
+   drawCircle(Color(0xFF080B10),6.dp.toPx(),pos)
+   drawCircle(palette[e.id%palette.size],4.dp.toPx(),pos)
+  }
+  val start=measure.getPosition(0f)
+  drawLine(Color.White,start-Offset(0f,9.dp.toPx()),start+Offset(0f,9.dp.toPx()),2.dp.toPx())
  }
 }
