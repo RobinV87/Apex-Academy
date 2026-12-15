@@ -77,8 +77,8 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
   if(save && ok && file!=null && file.length()>0) {
    val target=File(folder,file.nameWithoutExtension+".m4a")
    if(file.renameTo(target)) {
-    prefs.edit().putInt(target.name+"_assignment",assignment).putInt(target.name+"_tier",tier).putLong(target.name+"_seconds",seconds).apply()
-    files=library(); selected=target; tab=1
+    prefs.edit().putInt(target.name+"_assignment",assignment).putInt(target.name+"_tier",tier).putLong(target.name+"_seconds",seconds).putInt(target.name+"_studio_tab",tab).apply()
+    files=library(); if(tab==0){selected=target;tab=1}
     status=tr("Recording saved","Opname opgeslagen")
    } else { file.delete(); status=tr("Could not save recording","Opname opslaan mislukt") }
   } else { file?.delete(); if(save) status=tr("Recording too short or unavailable","Opname te kort of niet beschikbaar") }
@@ -132,6 +132,26 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
  if(tab==3 || tab==4){
   Text("APEX / BROADCAST STUDIO",color=accent,style=MaterialTheme.typography.titleLarge)
   Text(tr("Live timing • Producer desk • Offline simulation","Live timing • Regie • Offline simulatie"),style=MaterialTheme.typography.bodySmall)
+  Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=panel,contentColor=Color.White)){
+   Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+     Column(Modifier.weight(1f)){
+      Text(if(recorder!=null) "● ON AIR" else if(countdown>0) tr("GET READY","MAAK JE KLAAR") else tr("MIC READY","MIC GEREED"),color=if(recorder!=null)accent else Color(0xFF55D98B))
+      Text(if(countdown>0)countdown.toString() else "%02d:%02d".format(seconds/60,seconds%60))
+     }
+     Button(onClick={
+      if(recorder!=null)finish(true)
+      else if(countdown>0)countdown=0
+      else if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)countdown=3
+      else permission.launch(Manifest.permission.RECORD_AUDIO)
+     },colors=ButtonDefaults.buttonColors(containerColor=accent,contentColor=Color.White)){
+      Text(if(recorder!=null)tr("Stop & save","Stop en sla op") else if(countdown>0)tr("Cancel","Annuleer") else tr("● Record","● Opnemen"))
+     }
+    }
+    LinearProgressIndicator(progress={if(recorder!=null)amplitude.coerceIn(0f,1f)else 0f},modifier=Modifier.fillMaxWidth(),color=accent)
+    if(status.isNotBlank())Text(status,style=MaterialTheme.typography.bodySmall)
+   }
+  }
   key(tab){RaceScenarios(dutch,if(tab==4)2 else 0)}
  }
  if(tab==0) {
@@ -198,7 +218,7 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
  files.forEach { file ->
   Card(Modifier.fillMaxWidth()) {
    Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-    Text(titles.getOrElse(prefs.getInt(file.name+"_assignment",0)){titles[0]},style=MaterialTheme.typography.titleMedium)
+    Text(when(prefs.getInt(file.name+"_studio_tab",0)){3->tr("Live broadcast","Live uitzending");4->tr("Race scenario","Racescenario");else->titles.getOrElse(prefs.getInt(file.name+"_assignment",0)){titles[0]}},style=MaterialTheme.typography.titleMedium)
     Text(tiers.getOrElse(prefs.getInt(file.name+"_tier",0)){tiers[0]})
     var favourite by remember(file.name) { mutableStateOf(prefs.getBoolean(file.name+"_favourite",false)) }
     TextButton(onClick={favourite=!favourite;prefs.edit().putBoolean(file.name+"_favourite",favourite).apply();revision++}) { Text(if(favourite) tr("★ Portfolio favourite","★ Portfoliofavoriet") else tr("☆ Add to portfolio","☆ Voeg toe aan portfolio")) }
