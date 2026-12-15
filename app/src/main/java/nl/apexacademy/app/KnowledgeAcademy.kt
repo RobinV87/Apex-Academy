@@ -243,14 +243,17 @@ internal fun KnowledgeAcademy(dutch:Boolean, completed:Set<String>, onComplete:(
     answer=index
     if(index==0){correctCount++;onComplete(item.id)}
     if(!teaching && !hint) record(item,index==0)
-   },enabled=answer<0,modifier=Modifier.fillMaxWidth()){Text(item.options[index].get(dutch))}
+   },enabled=answer<0,modifier=Modifier.fillMaxWidth(),colors=ButtonDefaults.outlinedButtonColors(
+    disabledContainerColor=when { answer>=0 && index==0 -> Color(0xFF173D2A); answer==index -> Color(0xFF48252B); else -> Color.Transparent },
+    disabledContentColor=when { answer>=0 && index==0 -> Color(0xFF55D98B); answer==index -> Color(0xFFFF8793); else -> Color(0xFFB8C0CC) }
+   )){Text((if(answer>=0 && index==0) "✓ " else if(answer==index) "✗ " else "")+item.options[index].get(dutch))}
   }
   if(answer<0 && !teaching){
    TextButton(onClick={hint=true}){Text(tr("Show lesson","Toon les"))}
    if(hint) Text(item.body.get(dutch))
   }
   if(answer>=0){
-   Text(if(answer==0)tr("Correct!","Correct!") else tr("Keep learning","Blijf leren"),color=MaterialTheme.colorScheme.primary)
+   Text(if(answer==0)tr("✓ Correct! Well done!","✓ Correct! Goed gedaan!") else tr("Keep learning","Blijf leren"),color=if(answer==0) Color(0xFF55D98B) else Color(0xFFFFB74D),style=MaterialTheme.typography.titleLarge)
    if(answer!=0) Text(tr("Correct answer: ","Juiste antwoord: ")+item.options[0].get(dutch))
    Text(item.body.get(dutch))
    Button(onClick={
