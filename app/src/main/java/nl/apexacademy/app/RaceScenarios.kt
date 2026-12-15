@@ -57,12 +57,15 @@ internal fun RaceScenarios(dutch:Boolean) {
  fun tr(en:String,nl:String)=if(dutch) nl else en
  var mode by rememberSaveable { mutableStateOf(0) }
  Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
- FilterChip(selected=mode==0,onClick={mode=0},label={Text(tr("Physics","Fysica"))})
- FilterChip(selected=mode==1,onClick={mode=1},label={Text("Dynamic F1")})
- FilterChip(selected=mode==2,onClick={mode=2},label={Text(tr("Scripted","Vast scenario"))})
+ FilterChip(selected=mode==0,onClick={mode=0},label={Text(tr("Live Race","Live race"))})
+ FilterChip(selected=mode==1,onClick={mode=1},label={Text(tr("Custom GP","Eigen GP"))})
+ FilterChip(selected=mode==2,onClick={mode=2},label={Text(tr("Training","Training"))})
  }
- if(mode==0) { PhysicsRace(dutch); return }
- if(mode==1) { DynamicRace(dutch); return }
+ var legacy by rememberSaveable { mutableStateOf(false) }
+ if(mode==2) {
+  TextButton(onClick={legacy=!legacy}){Text(if(legacy)tr("Physics training","Fysicatraining")else tr("Classic exercises","Klassieke oefeningen"))}
+ }
+ if(mode!=2 || !legacy){key(mode){PhysicsRace(dutch,mode)};return}
  var choice by rememberSaveable { mutableStateOf(0) }
  var step by rememberSaveable { mutableStateOf(0) }
  var playing by remember { mutableStateOf(false) }
@@ -116,10 +119,11 @@ private val grid=listOf(
  SimDriver("Fernando Alonso",94,96,96,88,14),SimDriver("Carlos Sainz",93,94,91,87,55),
  SimDriver("Alex Albon",90,91,90,87,23),SimDriver("Pierre Gasly",90,90,91,86,10),
  SimDriver("Esteban Ocon",89,90,90,85,31),SimDriver("Nico Hülkenberg",90,92,88,84,27),
- SimDriver("Yuki Tsunoda",89,87,89,89,22),SimDriver("Lance Stroll",86,85,91,88,18),
+ SimDriver("Arvid Lindblad",86,85,87,85,41),SimDriver("Lance Stroll",86,85,91,88,18),
  SimDriver("Oliver Bearman",87,85,86,85,87),SimDriver("Kimi Antonelli",90,85,90,93,12),
  SimDriver("Isack Hadjar",88,86,88,85,6),SimDriver("Liam Lawson",87,85,88,85,30),
- SimDriver("Gabriel Bortoleto",86,86,85,84,5),SimDriver("Jack Doohan",85,84,85,86,7)
+ SimDriver("Gabriel Bortoleto",86,86,85,84,5),SimDriver("Franco Colapinto",87,85,87,86,43),
+ SimDriver("Sergio Perez",91,91,90,81,11),SimDriver("Valtteri Bottas",90,93,89,81,77)
 )
 private data class SimEntry(val id:Int,val time:Double,val tyre:String="M",val age:Int=0,val retired:Boolean=false,val damage:Double=0.0,val stops:Int=0)
 private data class SimLap(val lap:Int,val entries:List<SimEntry>,val rain:Boolean,val sc:Int,val events:List<Pair<String,String>>)
@@ -341,10 +345,11 @@ private fun LiveCircuit(current:SimLap,next:SimLap,phase:Float){
 }
 
 private data class Agent(val id:Int,val distance:Double,val speed:Double,val lane:Double,val target:Double,val action:String,val wear:Double=0.0)
-private class RaceEngine(seed:Int) {
+private class RaceEngine(seed:Int,private val training:Int=0) {
  val length=3200.0
  private val random=kotlin.random.Random(seed)
  var cars=grid.indices.shuffled(random).mapIndexed { i,id -> Agent(id,-i/2*9.0,0.0,if(i%2==0)-3.0 else 3.0,if(i%2==0)-3.0 else 3.0,"GRID") }
+ init { if(training==1) cars=cars.mapIndexed{i,a->a.copy(distance=length*.45-i*10.0,speed=42.0,lane=if(i==1)3.0 else -3.0,target=if(i==1)3.0 else -3.0)}; if(training==2) cars=cars.mapIndexed{i,a->a.copy(distance=length*.85-i*12.0,speed=48.0)} }
  var time=0.0
  val events=mutableListOf<String>()
  private val lastAlert=mutableMapOf<String,Double>()
@@ -423,11 +428,14 @@ private class RaceEngine(seed:Int) {
  }
 }
 @Composable
-private fun PhysicsRace(dutch:Boolean){
+private fun PhysicsRace(dutch:Boolean,mode:Int=0){
  fun tr(en:String,nl:String)=if(dutch)nl else en
  var seed by rememberSaveable{mutableStateOf(42)}
  var reset by remember{mutableStateOf(0)}
- val engine=remember(seed,reset){RaceEngine(seed)}
+ var laps by rememberSaveable{mutableStateOf(3)}
+ var training by rememberSaveable{mutableStateOf(1)}
+ val total=if(mode==2)1 else laps
+ val engine=remember(seed,reset,mode,training,laps){RaceEngine(seed,if(mode==2)training else 0)}
  var running by remember{mutableStateOf(false)}
  var fast by remember{mutableStateOf(false)}
  var revision by remember{mutableStateOf(0)}
@@ -436,16 +444,28 @@ private fun PhysicsRace(dutch:Boolean){
    delay(33)
    repeat(if(fast)4 else 1){engine.tick(1.0/30)}
    revision++
-   if(engine.cars.first().distance>=engine.length*3)running=false
+   if(engine.cars.first().distance>=engine.length*total)running=false
   }
  }
  val refresh=revision
  val cars=engine.cars
  val leader=cars.first()
- val done=leader.distance>=engine.length*3
- val palette=listOf(Color(0xFF488AFF),Color(0xFFFF922E),Color(0xFFFF922E),Color(0xFFFF4055),Color(0xFFFF4055),Color(0xFF56DCCB))
- Text("APEX LIVE / PHYSICS",color=Color(0xFFFF4055),fontWeight=FontWeight.Bold)
- Text(tr("Lap ","Ronde ")+((leader.distance/engine.length).toInt()+1).coerceIn(1,3)+" / 3  •  "+if(done) "FINISH" else if(running)"GREEN" else "PAUSED")
+ val done=leader.distance>=engine.length*total
+ val palette=grid.map{d->when(d.number){
+  3,6->Color(0xFF488AFF);1,81->Color(0xFFFF922E);16,44->Color(0xFFFF4055);63,12->Color(0xFF56DCCB);14,18->Color(0xFF56C68C);55,23->Color(0xFF80BFFF);10,43->Color(0xFFFF91C8);31,87->Color(0xFFD8D8D8);27,5->Color(0xFFEF8D86);30,41->Color(0xFFB4B8FF);else->Color(0xFFE6C875)
+ }}
+ Text(if(mode==1)"APEX / CUSTOM GP" else if(mode==2)"APEX / TRAINING" else "APEX LIVE",color=Color(0xFFFF4055),fontWeight=FontWeight.Bold)
+ Text(tr("Lap ","Ronde ")+((leader.distance/engine.length).toInt()+1).coerceIn(1,total)+" / "+total+"  •  "+if(done) "FINISH" else if(running)"GREEN" else "PAUSED")
+ if(mode==1) Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
+  listOf(3,12,25).forEach{n->FilterChip(selected=laps==n,onClick={running=false;laps=n},label={Text("$n L")})}
+ }
+ if(mode==2){
+  Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
+   FilterChip(selected=training==1,onClick={running=false;training=1},label={Text(tr("Close battle","Duel"))})
+   FilterChip(selected=training==2,onClick={running=false;training=2},label={Text(tr("Final sector","Laatste sector"))})
+  }
+  Text(tr("Commentate on the developing battle; the outcome is not scripted.","Geef commentaar op het duel; de uitslag ligt niet vast."),fontSize=12.sp)
+ }
  Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
   Button(onClick={running=!running},enabled=!done,colors=ButtonDefaults.buttonColors(containerColor=Color(0xFFFF4055),contentColor=Color.White)){Text(if(running)tr("Pause","Pauze")else tr("Play","Start"))}
   OutlinedButton(onClick={running=false;reset++}){Text(tr("Replay","Herhaal"))}
@@ -480,7 +500,7 @@ private fun PhysicsRace(dutch:Boolean){
 
     }
    }
-   Text(tr("Numbers show 2026 race numbers (legacy drivers retain their numbers)","Nummers tonen startnummers uit 2026 (oud-coureurs behouden hun nummer)"),fontSize=12.sp)
+   Text(tr("2026 race numbers • simulated race","Startnummers 2026 • gesimuleerde race"),fontSize=12.sp)
   }
  }
  Text(tr("LIVE EVENTS","LIVE GEBEURTENISSEN"),color=Color(0xFFFF4055),fontWeight=FontWeight.Bold)
