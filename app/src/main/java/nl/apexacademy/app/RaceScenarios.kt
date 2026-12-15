@@ -345,8 +345,44 @@ private fun LiveCircuit(current:SimLap,next:SimLap,phase:Float){
 }
 
 private data class Agent(val id:Int,val distance:Double,val speed:Double,val lane:Double,val target:Double,val action:String,val wear:Double=0.0)
+private fun physicsTrack(w:Float,h:Float):Path {
+ return Path().apply{
+     moveTo(w*.18f,h*.77f);lineTo(w*.70f,h*.77f)
+     cubicTo(w*.92f,h*.77f,w*.96f,h*.55f,w*.82f,h*.46f)
+     lineTo(w*.63f,h*.35f);cubicTo(w*.55f,h*.28f,w*.73f,h*.12f,w*.56f,h*.12f)
+     lineTo(w*.26f,h*.12f);cubicTo(w*.08f,h*.12f,w*.08f,h*.30f,w*.23f,h*.38f)
+     lineTo(w*.39f,h*.48f);cubicTo(w*.48f,h*.58f,w*.32f,h*.63f,w*.18f,h*.60f)
+     cubicTo(w*.04f,h*.57f,w*.04f,h*.77f,w*.18f,h*.77f);close()
+    }
+}
+private class TrackGeometry(val length:Double) {
+ private val count=1024
+ private val curvature=DoubleArray(count)
+ init {
+  val m=PathMeasure();m.setPath(physicsTrack(1000f,1000f),true)
+  val step=m.length/count
+  for(i in 0 until count){
+   val a=m.getTangent(((i-2+count)%count)*step)
+   val b=m.getTangent(((i+2)%count)*step)
+   val angle=kotlin.math.atan2((a.x*b.y-a.y*b.x).toDouble(),(a.x*b.x+a.y*b.y).toDouble())
+   curvature[i]=angle/(4*length/count)
+  }
+ }
+ fun bend(d:Double):Double {
+  val p=((d%length+length)%length)/length*count
+  val i=p.toInt()%count
+  return curvature[i]+(curvature[(i+1)%count]-curvature[i])*(p-p.toInt())
+ }
+ fun scale(d:Double,lane:Double)= (1.0-bend(d)*lane).coerceIn(.65,1.35)
+ fun speedLimit(d:Double,lane:Double,grip:Double):Double {
+  val k=kotlin.math.abs(bend(d))
+  return if(k<.00001)83.0 else minOf(83.0,kotlin.math.sqrt(19.0*grip*scale(d,lane)/k))
+ }
+}
+
 private class RaceEngine(seed:Int,private val training:Int=0) {
  val length=3200.0
+ private val geometry=TrackGeometry(length)
  private val random=kotlin.random.Random(seed)
  var cars=grid.indices.shuffled(random).mapIndexed { i,id -> Agent(id,-i/2*9.0,0.0,if(i%2==0)-3.0 else 3.0,if(i%2==0)-3.0 else 3.0,"GRID") }
  init { if(training==1) cars=cars.mapIndexed{i,a->a.copy(distance=length*.45-i*10.0,speed=42.0,lane=if(i==1)3.0 else -3.0,target=if(i==1)3.0 else -3.0)}; if(training==2) cars=cars.mapIndexed{i,a->a.copy(distance=length*.85-i*12.0,speed=48.0)} }
@@ -356,9 +392,11 @@ private class RaceEngine(seed:Int,private val training:Int=0) {
  private fun alert(key:String,message:String){if(time-(lastAlert[key]?:-100.0)>8){events.add(message);lastAlert[key]=time}}
  private fun wrap(d:Double)=((d%length)+length)%length
  private fun gap(a:Agent,b:Agent)=wrap(b.distance-a.distance)
- private fun limit(d:Double):Double {
-  val p=wrap(d)/length
-  return when {p in .19..0.29 -> 35.0;p in .38..0.49 -> 43.0;p in .58..0.72 -> 32.0;p in .83..0.96 -> 39.0;else -> 83.0}
+ private fun limit(d:Double,lane:Double=0.0,grip:Double=1.0)=geometry.speedLimit(d,lane,grip)
+ private fun advance(a:Agent,speed:Double,lane:Double,dt:Double):Double {
+  val lateral=(lane-a.lane)/dt
+  val forward=kotlin.math.sqrt((speed*speed-lateral*lateral).coerceAtLeast(0.0))
+  return a.distance+forward*dt/geometry.scale(a.distance,(a.lane+lane)/2)
  }
  fun tick(dt:Double) {
   time+=dt
@@ -368,12 +406,12 @@ private class RaceEngine(seed:Int,private val training:Int=0) {
    val ahead=old.filter{it.id!=a.id && kotlin.math.abs(it.lane-a.lane)<2.4 && gap(a,it)>0.01}.minByOrNull{gap(a,it)}
    val g=ahead?.let{gap(a,it)}?:length
    val grip=1.0-a.wear*.22
-   val base=limit(a.distance)*(0.88+(d.pace+d.car-170)*.004)*grip
+   val base=limit(a.distance,a.lane,grip)*(0.88+(d.pace+d.car-170)*.004)
    var desired=base
    for(k in 1..8){
     val look=k*20.0
-    val corner=limit(a.distance+look)*grip
-    desired=minOf(desired,kotlin.math.sqrt(corner*corner+2*10.0*grip*look))
+    val corner=limit(a.distance+look,a.lane,grip)
+    desired=minOf(desired,kotlin.math.sqrt(corner*corner+2*10.0*grip*look*geometry.scale(a.distance+look/2,a.lane)))
    }
    if(ahead!=null && g in 9.0..45.0){
     desired*=if(limit(a.distance)>65)1.035 else .96
@@ -398,7 +436,7 @@ private class RaceEngine(seed:Int,private val training:Int=0) {
     desired=minOf(desired,maxOf(0.0,ahead.speed+(g-7.0)*.7));if(action!="ATTACK")action="FOLLOW"
    }
    val speed=(a.speed+(desired-a.speed).coerceIn(-12*dt,(5.5+(d.car-85)*.12)*dt)).coerceAtLeast(0.0)
-   a.copy(distance=a.distance+speed*dt,speed=speed,lane=lane,target=target,action=action,wear=(a.wear+dt*(.00035+speed*.000003)).coerceAtMost(1.0))
+   a.copy(distance=advance(a,speed,lane,dt),speed=speed,lane=lane,target=target,action=action,wear=(a.wear+dt*(.00035+speed*.000003)).coerceAtMost(1.0))
   }
   // Reject moves into occupied space, including simultaneous lane changes.
   val accepted=mutableListOf<Agent>()
@@ -406,7 +444,7 @@ private class RaceEngine(seed:Int,private val training:Int=0) {
    val a=old.first{it.id==p.id}
    fun occupied(c:Agent)= (accepted+old.filter{b->b.id!=c.id && accepted.none{it.id==b.id}}).any{b->b.id!=c.id && kotlin.math.abs(b.lane-c.lane)<2.3 && minOf(gap(c,b),gap(b,c))<6.0}
    var candidate=p
-   if(occupied(candidate))candidate=p.copy(lane=a.lane,target=a.lane)
+   if(occupied(candidate))candidate=p.copy(distance=advance(a,p.speed,a.lane,dt),lane=a.lane,target=a.lane)
    if(occupied(candidate))candidate=a.copy(speed=(a.speed-15*dt).coerceAtLeast(0.0),action="BLOCKED")
    accepted.add(candidate)
   }
@@ -476,21 +514,15 @@ private fun PhysicsRace(dutch:Boolean,mode:Int=0){
   Column(Modifier.padding(8.dp)){
    Canvas(Modifier.fillMaxWidth().height(320.dp)){
     val w=size.width;val h=size.height
-    val track=Path().apply{
-     moveTo(w*.18f,h*.77f);lineTo(w*.70f,h*.77f)
-     cubicTo(w*.92f,h*.77f,w*.96f,h*.55f,w*.82f,h*.46f)
-     lineTo(w*.63f,h*.35f);cubicTo(w*.55f,h*.28f,w*.73f,h*.12f,w*.56f,h*.12f)
-     lineTo(w*.26f,h*.12f);cubicTo(w*.08f,h*.12f,w*.08f,h*.30f,w*.23f,h*.38f)
-     lineTo(w*.39f,h*.48f);cubicTo(w*.48f,h*.58f,w*.32f,h*.63f,w*.18f,h*.60f)
-     cubicTo(w*.04f,h*.57f,w*.04f,h*.77f,w*.18f,h*.77f);close()
-    }
+    val side=minOf(w,h)
+    val track=physicsTrack(side,side).apply{translate(Offset((w-side)/2,(h-side)/2))}
     drawPath(track,Color(0xFF080B10),style=Stroke(39.dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round))
     drawPath(track,Color(0xFF657181),style=Stroke(35.dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round))
     val m=PathMeasure();m.setPath(track,true)
     cars.asReversed().forEach{a->
      val dist=(((a.distance%engine.length+engine.length)%engine.length)/engine.length).toFloat()*m.length
      val pos=m.getPosition(dist);val tangent=m.getTangent(dist)
-     val lateral=Offset(-tangent.y,tangent.x)*(a.lane.toFloat()*3.2.dp.toPx())
+     val lateral=Offset(-tangent.y,tangent.x)*(a.lane.toFloat()*2.5.dp.toPx())
      val center=pos+lateral
      val angle=kotlin.math.atan2(tangent.y,tangent.x)*180f/kotlin.math.PI.toFloat()
      val raceNumber=grid[a.id].number
