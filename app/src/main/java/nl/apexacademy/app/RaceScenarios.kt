@@ -110,7 +110,7 @@ internal fun RaceScenarios(dutch:Boolean) {
 
 private data class SimDriver(val name:String,val pace:Int,val consistency:Int,val wet:Int,val car:Int,val number:Int)
 private val grid=listOf(
- SimDriver("Max Verstappen",98,97,99,94,1),SimDriver("Lando Norris",96,91,94,96,4),
+ SimDriver("Max Verstappen",98,97,99,94,3),SimDriver("Lando Norris",96,91,94,96,1),
  SimDriver("Oscar Piastri",95,94,91,96,81),SimDriver("Charles Leclerc",97,93,92,94,16),
  SimDriver("Lewis Hamilton",95,96,98,94,44),SimDriver("George Russell",95,93,94,93,63),
  SimDriver("Fernando Alonso",94,96,96,88,14),SimDriver("Carlos Sainz",93,94,91,87,55),
@@ -480,7 +480,7 @@ private fun PhysicsRace(dutch:Boolean){
 
     }
    }
-   Text(tr("Numbers show permanent 2025 race numbers","Nummers tonen vaste startnummers uit 2025"),fontSize=12.sp)
+   Text(tr("Numbers show 2026 race numbers (legacy drivers retain their numbers)","Nummers tonen startnummers uit 2026 (oud-coureurs behouden hun nummer)"),fontSize=12.sp)
   }
  }
  Text(tr("LIVE EVENTS","LIVE GEBEURTENISSEN"),color=Color(0xFFFF4055),fontWeight=FontWeight.Bold)
