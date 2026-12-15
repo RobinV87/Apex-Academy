@@ -52,12 +52,14 @@ private val scenarios=listOf(
 @Composable
 internal fun RaceScenarios(dutch:Boolean) {
  fun tr(en:String,nl:String)=if(dutch) nl else en
- var dynamic by rememberSaveable { mutableStateOf(true) }
+ var mode by rememberSaveable { mutableStateOf(0) }
  Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
- FilterChip(selected=dynamic,onClick={dynamic=true},label={Text(tr("Dynamic F1","Dynamische F1"))})
- FilterChip(selected=!dynamic,onClick={dynamic=false},label={Text(tr("Scripted","Vast scenario"))})
+ FilterChip(selected=mode==0,onClick={mode=0},label={Text(tr("Physics","Fysica"))})
+ FilterChip(selected=mode==1,onClick={mode=1},label={Text("Dynamic F1")})
+ FilterChip(selected=mode==2,onClick={mode=2},label={Text(tr("Scripted","Vast scenario"))})
  }
- if(dynamic) { DynamicRace(dutch); return }
+ if(mode==0) { PhysicsRace(dutch); return }
+ if(mode==1) { DynamicRace(dutch); return }
  var choice by rememberSaveable { mutableStateOf(0) }
  var step by rememberSaveable { mutableStateOf(0) }
  var playing by remember { mutableStateOf(false) }
@@ -333,4 +335,129 @@ private fun LiveCircuit(current:SimLap,next:SimLap,phase:Float){
   val start=measure.getPosition(0f)
   drawLine(Color.White,start-Offset(0f,9.dp.toPx()),start+Offset(0f,9.dp.toPx()),2.dp.toPx())
  }
+}
+
+private data class Agent(val id:Int,val distance:Double,val speed:Double,val lane:Double,val target:Double,val action:String)
+private class RaceEngine(seed:Int) {
+ val length=3200.0
+ private val random=kotlin.random.Random(seed)
+ var cars=grid.indices.shuffled(random).mapIndexed { i,id -> Agent(id,-i/2*9.0,0.0,if(i%2==0)-3.0 else 3.0,if(i%2==0)-3.0 else 3.0,"GRID") }
+ var time=0.0
+ val events=mutableListOf<String>()
+ private fun wrap(d:Double)=((d%length)+length)%length
+ private fun gap(a:Agent,b:Agent)=wrap(b.distance-a.distance)
+ private fun limit(d:Double):Double {
+  val p=wrap(d)/length
+  return when {p in .19..0.29 -> 35.0;p in .38..0.49 -> 43.0;p in .58..0.72 -> 32.0;p in .83..0.96 -> 39.0;else -> 83.0}
+ }
+ fun tick(dt:Double) {
+  time+=dt
+  val old=cars
+  val proposed=old.map { a ->
+   val d=grid[a.id]
+   val ahead=old.filter{it.id!=a.id && kotlin.math.abs(it.lane-a.lane)<2.4 && gap(a,it)>0.01}.minByOrNull{gap(a,it)}
+   val g=ahead?.let{gap(a,it)}?:length
+   val base=limit(a.distance)*(0.88+(d.pace+d.car-170)*.004)
+   val braking=limit(a.distance+a.speed*1.6)
+   var desired=minOf(base,braking+8)
+   var target=a.target
+   var action="RACE"
+   if(ahead!=null && g<maxOf(14.0,a.speed*.85) && desired>ahead.speed+0.4) {
+    val alternate=if(a.lane<0)3.0 else -3.0
+    val clear=old.none{b->b.id!=a.id && kotlin.math.abs(b.lane-alternate)<2.5 && (gap(a,b)<18 || gap(b,a)<12)}
+    if(clear){target=alternate;action="ATTACK"}else{action="FOLLOW"}
+   }
+   val lane=a.lane+(target-a.lane).coerceIn(-dt*2.8,dt*2.8)
+   if(ahead!=null && g<maxOf(9.0,a.speed*.65) && kotlin.math.abs(ahead.lane-lane)<2.4){
+    desired=minOf(desired,maxOf(0.0,ahead.speed+(g-7.0)*.7));if(action!="ATTACK")action="FOLLOW"
+   }
+   val speed=(a.speed+(desired-a.speed).coerceIn(-12*dt,(5.5+(d.car-85)*.12)*dt)).coerceAtLeast(0.0)
+   a.copy(distance=a.distance+speed*dt,speed=speed,lane=lane,target=target,action=action)
+  }
+  // Reject moves into occupied space, including simultaneous lane changes.
+  val accepted=mutableListOf<Agent>()
+  proposed.sortedByDescending{it.distance}.forEach { p ->
+   val a=old.first{it.id==p.id}
+   fun occupied(c:Agent)= (accepted+old.filter{b->b.id!=c.id && accepted.none{it.id==b.id}}).any{b->b.id!=c.id && kotlin.math.abs(b.lane-c.lane)<2.3 && minOf(gap(c,b),gap(b,c))<6.0}
+   var candidate=p
+   if(occupied(candidate))candidate=p.copy(lane=a.lane,target=a.lane)
+   if(occupied(candidate))candidate=a.copy(speed=0.0,action="BLOCKED")
+   accepted.add(candidate)
+  }
+  val before=old.sortedByDescending{it.distance}
+  cars=accepted.sortedByDescending{it.distance}
+  cars.take(8).forEachIndexed{i,a->if(before.indexOfFirst{it.id==a.id}>i && time>1){
+   events.add(grid[a.id].name+" → P"+(i+1))
+  }}
+  while(events.size>30)events.removeAt(0)
+ }
+}
+@Composable
+private fun PhysicsRace(dutch:Boolean){
+ fun tr(en:String,nl:String)=if(dutch)nl else en
+ var seed by rememberSaveable{mutableStateOf(42)}
+ var reset by remember{mutableStateOf(0)}
+ val engine=remember(seed,reset){RaceEngine(seed)}
+ var running by remember{mutableStateOf(false)}
+ var fast by remember{mutableStateOf(false)}
+ var revision by remember{mutableStateOf(0)}
+ LaunchedEffect(running,fast,engine){
+  while(running){
+   delay(33)
+   repeat(if(fast)4 else 1){engine.tick(1.0/30)}
+   revision++
+   if(engine.cars.first().distance>=engine.length*3)running=false
+  }
+ }
+ val refresh=revision
+ val cars=engine.cars
+ val leader=cars.first()
+ val done=leader.distance>=engine.length*3
+ val palette=listOf(Color(0xFF488AFF),Color(0xFFFF922E),Color(0xFFFF922E),Color(0xFFFF4055),Color(0xFFFF4055),Color(0xFF56DCCB))
+ Text("APEX LIVE / PHYSICS",color=Color(0xFFFF4055),fontWeight=FontWeight.Bold)
+ Text(tr("Lap ","Ronde ")+((leader.distance/engine.length).toInt()+1).coerceIn(1,3)+" / 3  •  "+if(done) "FINISH" else if(running)"GREEN" else "PAUSED")
+ Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+  Button(onClick={running=!running},enabled=!done){Text(if(running)tr("Pause","Pauze")else tr("Play","Start"))}
+  OutlinedButton(onClick={running=false;reset++}){Text(tr("Replay","Herhaal"))}
+  TextButton(onClick={running=false;seed=kotlin.random.Random.nextInt(1,Int.MAX_VALUE)}){Text(tr("New","Nieuw"))}
+  FilterChip(selected=fast,onClick={fast=!fast},label={Text("4×")})
+ }
+ Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=Color(0xFF151922),contentColor=Color.White)){
+  Column(Modifier.padding(8.dp)){
+   Canvas(Modifier.fillMaxWidth().height(260.dp)){
+    val w=size.width;val h=size.height
+    val track=Path().apply{
+     moveTo(w*.18f,h*.77f);lineTo(w*.70f,h*.77f)
+     cubicTo(w*.92f,h*.77f,w*.96f,h*.55f,w*.82f,h*.46f)
+     lineTo(w*.63f,h*.35f);cubicTo(w*.55f,h*.28f,w*.73f,h*.12f,w*.56f,h*.12f)
+     lineTo(w*.26f,h*.12f);cubicTo(w*.08f,h*.12f,w*.08f,h*.30f,w*.23f,h*.38f)
+     lineTo(w*.39f,h*.48f);cubicTo(w*.48f,h*.58f,w*.32f,h*.63f,w*.18f,h*.60f)
+     cubicTo(w*.04f,h*.57f,w*.04f,h*.77f,w*.18f,h*.77f);close()
+    }
+    drawPath(track,Color(0xFF080B10),style=Stroke(27.dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round))
+    drawPath(track,Color(0xFF657181),style=Stroke(23.dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round))
+    val m=PathMeasure();m.setPath(track,true)
+    cars.asReversed().forEach{a->
+     val dist=(((a.distance%engine.length+engine.length)%engine.length)/engine.length).toFloat()*m.length
+     val pos=m.getPosition(dist);val tangent=m.getTangent(dist)
+     val lateral=Offset(-tangent.y,tangent.x)*(a.lane.toFloat()*1.8.dp.toPx())
+     drawCircle(Color.Black,4.5.dp.toPx(),pos+lateral)
+     drawCircle(palette[a.id%palette.size],3.5.dp.toPx(),pos+lateral)
+    }
+   }
+   Text(tr("Independent cars • two racing lines","Onafhankelijke auto's • twee racelijnen"),fontSize=12.sp)
+  }
+ }
+ Text(tr("LIVE EVENTS","LIVE GEBEURTENISSEN"),color=Color(0xFFFF4055),fontWeight=FontWeight.Bold)
+ engine.events.takeLast(3).asReversed().forEach{Text(it,fontSize=13.sp)}
+ if(engine.events.isEmpty())Text(tr("Watch the start and developing battles.","Bekijk de start en de duels."))
+ cars.forEachIndexed{i,a->
+  Row(Modifier.fillMaxWidth().background(if(i%2==0)Color(0xFF202630)else Color(0xFF151922)).padding(5.dp),verticalAlignment=Alignment.CenterVertically){
+   Text("P"+(i+1),Modifier.weight(.55f),color=Color.White,fontSize=12.sp)
+   Text(grid[a.id].name.substringAfterLast(" "),Modifier.weight(1.6f),color=Color.White,fontSize=13.sp)
+   Text((a.speed*3.6).toInt().toString()+" km/h",Modifier.weight(1f),color=Color.White,fontSize=11.sp)
+   Text(a.action,Modifier.weight(.9f),color=if(a.action=="ATTACK")Color(0xFF55D98B)else Color(0xFFABB5C4),fontSize=10.sp)
+  }
+ }
+ Text(tr("Prototype: simplified dry-track physics, not real telemetry.","Prototype: vereenvoudigde fysica op droge baan, geen echte telemetrie."),fontSize=11.sp)
 }
