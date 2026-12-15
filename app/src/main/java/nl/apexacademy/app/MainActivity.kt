@@ -46,6 +46,9 @@ class MainActivity : ComponentActivity() {
    var dark by remember { mutableStateOf(prefs.getBoolean("dark", true)) }
    var completed by remember { mutableStateOf(prefs.getStringSet("knowledge_completed", emptySet())?.toSet() ?: emptySet()) }
    var page by rememberSaveable { mutableStateOf(0) }
+   var studioFocus by rememberSaveable { mutableStateOf(false) }
+   val focused=studioFocus && (page==1 || page==6)
+   androidx.activity.compose.BackHandler(enabled=focused){studioFocus=false}
    fun tr(en: String, nl: String) = if (dutch) nl else en
    val labels = listOf(tr("Dashboard","Dashboard"),tr("Broadcast Studio","Uitzendstudio"),tr("Race Knowledge","Racekennis"),tr("Strategy Lab","Strategielab"),tr("Media Centre","Mediacentrum"),tr("Settings","Instellingen"))
    val scope = rememberCoroutineScope()
@@ -136,6 +139,7 @@ class MainActivity : ComponentActivity() {
           Text("${completed.intersect(knowledgeIds).size} / ${knowledgeIds.size} " + tr("Race Knowledge lessons completed","Racekennislessen voltooid"))
          } }
         } else if(page==1) {
+         TextButton(onClick={studioFocus=!studioFocus}){Text(if(focused)tr("Exit focus mode","Focusmodus sluiten")else tr("Enter focus mode","Focusmodus openen"))}
          CommentaryBooth(dutch)
         } else if(page==2) {
          KnowledgeAcademy(dutch, completed) { id ->
@@ -143,6 +147,7 @@ class MainActivity : ComponentActivity() {
           prefs.edit().putStringSet("knowledge_completed", completed).apply()
          }
         } else if(page==6) {
+         TextButton(onClick={studioFocus=!studioFocus}){Text(if(focused)tr("Exit focus mode","Focusmodus sluiten")else tr("Enter focus mode","Focusmodus openen"))}
          CommentaryBooth(dutch,initialTab=4)
         } else if(page==5) {
          Text(labels[5], style=MaterialTheme.typography.headlineMedium)
@@ -164,10 +169,10 @@ class MainActivity : ComponentActivity() {
        }
       }
       if(wide) Row(Modifier.fillMaxSize()) {
-       Column(Modifier.width(220.dp).fillMaxHeight().background(MaterialTheme.colorScheme.surface).verticalScroll(rememberScrollState()).padding(16.dp)) { navigation() }
+       if(!focused) Column(Modifier.width(220.dp).fillMaxHeight().background(MaterialTheme.colorScheme.surface).verticalScroll(rememberScrollState()).padding(16.dp)) { navigation() }
        Box(Modifier.weight(1f)) { content() }
       } else Column {
-       Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement=Arrangement.SpaceBetween) {
+       if(!focused) Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement=Arrangement.SpaceBetween) {
         TextButton(onClick={page=0}) { Text("APEX") }
         TextButton(onClick={page=5}) { Text(labels[5]) }
        }
