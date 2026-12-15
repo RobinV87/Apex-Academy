@@ -32,7 +32,7 @@ import java.util.UUID
 import kotlinx.coroutines.delay
 
 @Composable
-internal fun CommentaryBooth(dutch:Boolean) {
+internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
  val context=LocalContext.current
  fun tr(en:String,nl:String)=if(dutch) nl else en
  val folder=remember { File(context.filesDir,"commentary").apply { mkdirs() } }
@@ -53,7 +53,7 @@ internal fun CommentaryBooth(dutch:Boolean) {
  var countdown by remember { mutableStateOf(0) }
  var revision by remember { mutableStateOf(0) }
  val tiers=listOf("Rookie","Pro","Expert")
- var tab by remember { mutableStateOf(0) }
+ var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(initialTab) }
  var amplitude by remember { mutableStateOf(0f) }
  val accent=Color(0xFFFF4055)
  val panel=Color(0xFF151922)
@@ -115,7 +115,7 @@ internal fun CommentaryBooth(dutch:Boolean) {
  DisposableEffect(Unit) {
   onDispose { finish(false); stopPlayback() }
  }
- Box(Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(16.dp))) {
+ if(tab==0) Box(Modifier.fillMaxWidth().height(160.dp).clip(RoundedCornerShape(16.dp))) {
   BoothArt("booth_hero",Modifier.fillMaxSize())
   Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent,Color(0xDD080B10)))))
   Column(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
@@ -125,9 +125,14 @@ internal fun CommentaryBooth(dutch:Boolean) {
   }
  }
  Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-  listOf(tr("Record","Opnemen"),tr("My recordings","Mijn opnames"),tr("Progress","Voortgang")).forEachIndexed { i,label ->
+  listOf(3 to tr("Live broadcast","Live uitzending"),4 to tr("Scenarios","Scenario’s"),0 to tr("Free practice","Vrij oefenen"),1 to tr("Archive","Archief"),2 to tr("Progress","Voortgang")).forEach { (i,label) ->
    FilterChip(selected=tab==i,onClick={tab=i},enabled=recorder==null && countdown==0,label={Text(label)},colors=FilterChipDefaults.filterChipColors(selectedContainerColor=accent,selectedLabelColor=Color.White))
   }
+ }
+ if(tab==3 || tab==4){
+  Text("APEX / BROADCAST STUDIO",color=accent,style=MaterialTheme.typography.titleLarge)
+  Text(tr("Live timing • Producer desk • Offline simulation","Live timing • Regie • Offline simulatie"),style=MaterialTheme.typography.bodySmall)
+  key(tab){RaceScenarios(dutch,if(tab==4)2 else 0)}
  }
  if(tab==0) {
  Text(tr("Training assignment","Trainingsopdracht"),style=MaterialTheme.typography.titleLarge)
