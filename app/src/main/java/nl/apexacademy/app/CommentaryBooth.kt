@@ -55,6 +55,26 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
  val tiers=listOf("Rookie","Pro","Expert")
  var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(initialTab) }
  var amplitude by remember { mutableStateOf(0f) }
+ var paused by remember { mutableStateOf(false) }
+ var pauseAt by remember { mutableStateOf(0L) }
+ var pausedMillis by remember { mutableStateOf(0L) }
+ var peaks by remember { mutableStateOf(listOf<Float>()) }
+ var telemetryFile by remember { mutableStateOf<File?>(null) }
+ var lastFrame by remember { mutableStateOf<org.json.JSONObject?>(null) }
+ fun audioMillis()=( (if(paused)pauseAt else SystemClock.elapsedRealtime())-started-pausedMillis).coerceAtLeast(0L)
+ fun logFrame(frame:org.json.JSONObject){
+  if(recorder==null)return
+  runCatching{telemetryFile?.appendText(org.json.JSONObject(frame.toString()).put("audioMs",audioMillis()).toString()+"\n")}
+ }
+ fun togglePause(){
+  if(Build.VERSION.SDK_INT<24)return
+  val active=recorder?:return
+  runCatching{
+   if(paused){active.resume();pausedMillis+=SystemClock.elapsedRealtime()-pauseAt;paused=false}
+   else{active.pause();pauseAt=SystemClock.elapsedRealtime();paused=true}
+   logFrame(org.json.JSONObject().put("marker",if(paused)"pause" else "resume"))
+  }
+ }
  val accent=Color(0xFFFF4055)
  val panel=Color(0xFF151922)
  val titles=listOf(tr("Free practice","Vrij oefenen"),tr("Opening lap","Openingsronde"),tr("Battle for position","Positieduel"),tr("Final lap","Laatste ronde"),tr("Changing weather","Veranderend weer"))
@@ -71,17 +91,20 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
  fun finish(save:Boolean) {
   val active=recorder ?: return
   val file=pending
+  val sidecar=telemetryFile
+  seconds=audioMillis()/1000
   val ok=runCatching { active.stop() }.isSuccess
   runCatching { active.release() }
-  recorder=null; pending=null
+  recorder=null; pending=null; telemetryFile=null; paused=false
   if(save && ok && file!=null && file.length()>0) {
    val target=File(folder,file.nameWithoutExtension+".m4a")
    if(file.renameTo(target)) {
+    sidecar?.renameTo(File(folder,target.nameWithoutExtension+".jsonl"))
     prefs.edit().putInt(target.name+"_assignment",assignment).putInt(target.name+"_tier",tier).putLong(target.name+"_seconds",seconds).putInt(target.name+"_studio_tab",tab).apply()
     files=library(); if(tab==0){selected=target;tab=1}
     status=tr("Recording saved","Opname opgeslagen")
-   } else { file.delete(); status=tr("Could not save recording","Opname opslaan mislukt") }
-  } else { file?.delete(); if(save) status=tr("Recording too short or unavailable","Opname te kort of niet beschikbaar") }
+   } else { file.delete(); sidecar?.delete(); status=tr("Could not save recording","Opname opslaan mislukt") }
+  } else { file?.delete(); sidecar?.delete(); if(save) status=tr("Recording too short or unavailable","Opname te kort of niet beschikbaar") }
  }
  fun start() {
   if(recorder!=null) return
@@ -95,9 +118,11 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
    active.setAudioSource(MediaRecorder.AudioSource.MIC)
    active.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
    active.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+   active.setAudioEncodingBitRate(128000)
+   active.setAudioSamplingRate(44100)
    active.setOutputFile(file.absolutePath)
    active.prepare(); active.start()
-   pending=file; recorder=active; started=SystemClock.elapsedRealtime(); seconds=0; status=""
+   pending=file; recorder=active; started=SystemClock.elapsedRealtime(); seconds=0; status="";paused=false;pausedMillis=0;peaks=emptyList();telemetryFile=File(folder,file.nameWithoutExtension+".jsonl.tmp");lastFrame?.let{logFrame(it)}
   } catch(e:Exception) {
    runCatching { candidate?.release() }; file.delete()
    status=tr("Microphone unavailable. Check permissions or other apps.","Microfoon niet beschikbaar. Controleer rechten of andere apps.")
@@ -110,10 +135,10 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
   if(countdown>0) { delay(1000); if(countdown==1) { countdown=0; start() } else countdown-- }
  }
  LaunchedEffect(recorder) {
-  while(recorder!=null) { seconds=(SystemClock.elapsedRealtime()-started)/1000; amplitude=runCatching { (recorder?.maxAmplitude ?: 0)/32767f }.getOrDefault(0f); delay(100) }
+  while(recorder!=null) { seconds=audioMillis()/1000; amplitude=if(paused)0f else runCatching { (recorder?.maxAmplitude ?: 0)/32767f }.getOrDefault(0f); if(!paused)peaks=(peaks+amplitude).takeLast(60); delay(100) }
  }
  DisposableEffect(Unit) {
-  onDispose { finish(false); stopPlayback() }
+  onDispose { finish(true); stopPlayback() }
  }
  if(tab==0) Box(Modifier.fillMaxWidth().height(160.dp).clip(RoundedCornerShape(16.dp))) {
   BoothArt("booth_hero",Modifier.fillMaxSize())
@@ -149,10 +174,22 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
      }
     }
     LinearProgressIndicator(progress={if(recorder!=null)amplitude.coerceIn(0f,1f)else 0f},modifier=Modifier.fillMaxWidth(),color=accent)
+    if(recorder!=null){
+     androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(32.dp)){
+      val step=size.width/60
+      peaks.forEachIndexed{i,v->drawLine(if(v>.95f)Color(0xFFFFB34F)else accent,androidx.compose.ui.geometry.Offset(i*step,size.height*(.5f-v*.5f)),androidx.compose.ui.geometry.Offset(i*step,size.height*(.5f+v*.5f)),strokeWidth=step*.65f)}
+     }
+     Text(if(amplitude>.95f)tr("Peak warning","Piekniveau waarschuwing") else if(paused)tr("Recording paused","Opname gepauzeerd") else tr("Peak level ","Piekniveau ")+ "%.1f dBFS".format(20*kotlin.math.log10(amplitude.coerceAtLeast(.0001f).toDouble())),style=MaterialTheme.typography.bodySmall)
+     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+      OutlinedButton(onClick={togglePause()},enabled=Build.VERSION.SDK_INT>=24){Text(if(paused)tr("Resume","Hervat")else tr("Pause","Pauze"))}
+      OutlinedButton(onClick={logFrame(org.json.JSONObject().put("marker","manual"))}){Text(tr("Mark moment","Markeer moment"))}
+     }
+    }
     if(status.isNotBlank())Text(status,style=MaterialTheme.typography.bodySmall)
    }
   }
-  key(tab){RaceScenarios(dutch,if(tab==4)2 else 0)}
+  key(tab){RaceScenarios(dutch,if(tab==4)2 else 0){frame->lastFrame=frame;if(!paused)logFrame(frame)}}
+
  }
  if(tab==0) {
  Text(tr("Training assignment","Trainingsopdracht"),style=MaterialTheme.typography.titleLarge)
@@ -222,6 +259,7 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
     Text(tiers.getOrElse(prefs.getInt(file.name+"_tier",0)){tiers[0]})
     var favourite by remember(file.name) { mutableStateOf(prefs.getBoolean(file.name+"_favourite",false)) }
     TextButton(onClick={favourite=!favourite;prefs.edit().putBoolean(file.name+"_favourite",favourite).apply();revision++}) { Text(if(favourite) tr("★ Portfolio favourite","★ Portfoliofavoriet") else tr("☆ Add to portfolio","☆ Voeg toe aan portfolio")) }
+    if(File(folder,file.nameWithoutExtension+".jsonl").exists())Text(tr("Race telemetry attached","Racetelemetrie bijgevoegd"),color=accent)
     Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(file.lastModified())))
     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
      Button(enabled=recorder==null && countdown==0,onClick={
@@ -268,6 +306,7 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
   AlertDialog(onDismissRequest={deleteTarget=null},title={Text(tr("Delete recording?","Opname verwijderen?"))},text={Text(tr("This cannot be undone.","Dit kan niet ongedaan worden gemaakt."))},confirmButton={TextButton(onClick={
    if(playing==file.name) stopPlayback()
    if(file.delete()) {
+    File(folder,file.nameWithoutExtension+".jsonl").delete()
     val edit=prefs.edit(); prefs.all.keys.filter { it.startsWith(file.name+"_") }.forEach { edit.remove(it) }; edit.apply()
     if(selected==file) selected=null
     files=library()
