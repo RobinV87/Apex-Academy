@@ -38,9 +38,9 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
  fun tr(en:String,nl:String)=if(dutch) nl else en
  val folder=remember { File(context.filesDir,"commentary").apply { mkdirs() } }
  val prefs=remember { context.getSharedPreferences("commentary_reviews",0) }
- fun library()=folder.listFiles()?.filter { it.extension=="m4a" && it.length()>0 }?.sortedByDescending { it.lastModified() } ?: emptyList()
+ fun library()=folder.listFiles()?.filter { it.extension in listOf("m4a","wav") && it.length()>0 }?.sortedByDescending { it.lastModified() } ?: emptyList()
  var files by remember { mutableStateOf(library()) }
- var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
+ var recorder by remember { mutableStateOf<PulseCapture?>(null) }
  var pending by remember { mutableStateOf<File?>(null) }
  var player by remember { mutableStateOf<MediaPlayer?>(null) }
  var playing by remember { mutableStateOf<String?>(null) }
@@ -55,6 +55,8 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
  var revision by remember { mutableStateOf(0) }
  val tiers=listOf("Rookie","Pro","Expert")
  var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(initialTab) }
+ var usePcm by remember { mutableStateOf(prefs.getBoolean("pulse_pcm",true)) }
+ var bands by remember { mutableStateOf(listOf(0f,0f,0f)) }
  var quality by remember { mutableStateOf(prefs.getInt("audio_quality",1).coerceIn(0,2)) }
  var source by remember { mutableStateOf(prefs.getInt("audio_source",0).coerceIn(0,1)) }
  var preRoll by remember { mutableStateOf(prefs.getInt("audio_countdown",3)) }
@@ -107,7 +109,7 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
   runCatching { active.release() }
   recorder=null; pending=null; telemetryFile=null; paused=false
   if(save && !testing && ok && file!=null && file.length()>0) {
-   val target=File(folder,file.nameWithoutExtension+".m4a")
+   val target=File(folder,file.nameWithoutExtension+active.extension)
    if(file.renameTo(target)) {
     sidecar?.renameTo(File(folder,target.nameWithoutExtension+".jsonl"))
     prefs.edit().putInt(target.name+"_assignment",assignment).putInt(target.name+"_tier",tier).putLong(target.name+"_seconds",seconds).putInt(target.name+"_studio_tab",tab).putString(target.name+"_title",sessionName.trim()).putInt(target.name+"_markers",markerCount).putInt(target.name+"_hot_samples",hotSamples).apply()
@@ -120,18 +122,11 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
   if(recorder!=null) return
   stopPlayback()
   val file=File(folder,UUID.randomUUID().toString()+".tmp")
-  var candidate:MediaRecorder?=null
+  var candidate:PulseCapture?=null
   try {
-   @Suppress("DEPRECATION")
-   val active=if(Build.VERSION.SDK_INT>=31) MediaRecorder(context) else MediaRecorder()
+   val active=PulseCapture(context,file,quality,source,usePcm)
    candidate=active
-   active.setAudioSource(if(source==1)MediaRecorder.AudioSource.VOICE_RECOGNITION else MediaRecorder.AudioSource.MIC)
-   active.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-   active.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-   active.setAudioEncodingBitRate(listOf(64000,128000,192000)[quality])
-   active.setAudioSamplingRate(if(quality==0)22050 else 44100)
-   active.setOutputFile(file.absolutePath)
-   active.prepare(); active.start()
+   active.start()
    pending=file; recorder=active; started=SystemClock.elapsedRealtime(); seconds=0; status="";paused=false;pausedMillis=0;peaks=emptyList();peakHold=0f;hotSamples=0;markerCount=0;telemetryFile=File(folder,file.nameWithoutExtension+".jsonl.tmp");lastFrame?.let{logFrame(it)}
   } catch(e:Exception) {
    runCatching { candidate?.release() }; file.delete()
@@ -145,7 +140,7 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
   if(countdown>0) { delay(1000); if(countdown==1) { countdown=0; start() } else countdown-- }
  }
  LaunchedEffect(recorder) {
-  while(recorder!=null) { seconds=audioMillis()/1000; amplitude=if(paused)0f else runCatching { (recorder?.maxAmplitude ?: 0)/32767f }.getOrDefault(0f); if(!paused){peaks=(peaks+amplitude).takeLast(100);peakHold=maxOf(peakHold,amplitude);if(amplitude>.95f)hotSamples++}; delay(33) }
+  while(recorder!=null) { seconds=audioMillis()/1000; amplitude=if(paused)0f else runCatching { (recorder?.maxAmplitude ?: 0)/32767f }.getOrDefault(0f); bands=if(paused)listOf(0f,0f,0f)else recorder?.bands?.toList()?:listOf(0f,0f,0f); if(!paused){peaks=(peaks+amplitude).takeLast(100);peakHold=maxOf(peakHold,amplitude);if(amplitude>.95f)hotSamples++}; delay(33) }
  }
  DisposableEffect(Unit) {
   onDispose { finish(true); stopPlayback() }
@@ -188,7 +183,7 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
       for(i in 0..120){
        val angle=i/120.0*2*kotlin.math.PI
        val sample=if(peaks.isEmpty())0f else peaks[(i*peaks.size/121).coerceAtMost(peaks.lastIndex)]
-       val r=radius*(.65f+ring*.15f+energy*.22f)+radius*(.012f+energy*.24f)*kotlin.math.sin(angle*7+phase+ring).toFloat()+radius*kotlin.math.sqrt(sample.coerceIn(0f,1f))*energy*.12f
+       val r=radius*(.65f+ring*.15f+energy*.22f)+radius*(.012f+energy*.24f)*kotlin.math.sin(angle*7+phase+ring).toFloat()+radius*kotlin.math.sqrt(sample.coerceIn(0f,1f))*energy*.12f+radius*bands[ring%3]*.18f
        val x=center.x+kotlin.math.cos(angle).toFloat()*r
        val y=center.y+kotlin.math.sin(angle).toFloat()*r
        if(i==0)path.moveTo(x,y)else path.lineTo(x,y)
@@ -224,6 +219,8 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
     var expanded by remember { mutableStateOf(false) }
     TextButton(onClick={expanded=!expanded}){Text(tr("Audio settings","Audio-instellingen") + if(expanded) "  ▴" else "  ▾",color=Color(0xFFD8B4FE))}
     if(expanded){
+    Row(verticalAlignment=Alignment.CenterVertically){Text(if(usePcm)"Pulse PCM / WAV" else "Classic AAC",modifier=Modifier.weight(1f));Switch(checked=usePcm,onCheckedChange={usePcm=it;prefs.edit().putBoolean("pulse_pcm",it).apply()},enabled=recorder==null && countdown==0)}
+    Text(if(usePcm)tr("Lossless mono • 16 bit • 44.1 kHz","Lossless mono • 16 bit • 44,1 kHz")else tr("Compressed audio","Gecomprimeerde audio"),style=MaterialTheme.typography.bodySmall)
     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
      listOf("64k / 22kHz","128k / 44kHz","192k / 44kHz").forEachIndexed{i,v->FilterChip(selected=quality==i,onClick={quality=i;prefs.edit().putInt("audio_quality",i).apply()},enabled=recorder==null && countdown==0,label={Text(v)})}
     }
@@ -373,4 +370,67 @@ private fun BoothArt(name:String,modifier:Modifier) {
  val id=context.resources.getIdentifier(name,"drawable",context.packageName)
  if(id!=0) Image(painterResource(id),contentDescription=null,modifier=modifier,contentScale=ContentScale.Crop)
  else Box(modifier.background(Brush.linearGradient(listOf(Color(0xFF343B49),Color(0xFF101319)))))
+}
+
+/** PCM capture on a dedicated worker; legacy AAC remains selectable. */
+private class PulseCapture(private val context:android.content.Context,private val file:File,private val quality:Int,private val source:Int,private val pcm:Boolean){
+ val extension=if(pcm)".wav" else ".m4a"
+ private var legacy:MediaRecorder?=null
+ private var input:android.media.AudioRecord?=null
+ private var worker:Thread?=null
+ @Volatile private var running=false
+ @Volatile private var paused=false
+ @Volatile private var failure:Throwable?=null
+ @Volatile private var peak=0
+ @Volatile var bands=floatArrayOf(0f,0f,0f)
+ val maxAmplitude:Int get()=legacy?.maxAmplitude?:peak
+ private val rate=44100
+ @android.annotation.SuppressLint("MissingPermission")
+ fun start(){
+  val src=if(source==1)MediaRecorder.AudioSource.VOICE_RECOGNITION else MediaRecorder.AudioSource.MIC
+  if(!pcm){
+   @Suppress("DEPRECATION")
+   val m=if(Build.VERSION.SDK_INT>=31)MediaRecorder(context)else MediaRecorder()
+   legacy=m;m.setAudioSource(src);m.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);m.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);m.setAudioEncodingBitRate(listOf(64000,128000,192000)[quality]);m.setAudioSamplingRate(if(quality==0)22050 else rate);m.setOutputFile(file.absolutePath);m.prepare();m.start();return
+  }
+  val min=android.media.AudioRecord.getMinBufferSize(rate,android.media.AudioFormat.CHANNEL_IN_MONO,android.media.AudioFormat.ENCODING_PCM_16BIT)
+  require(min>0)
+  val rec=android.media.AudioRecord(src,rate,android.media.AudioFormat.CHANNEL_IN_MONO,android.media.AudioFormat.ENCODING_PCM_16BIT,maxOf(min,8192))
+  input=rec;check(rec.state==android.media.AudioRecord.STATE_INITIALIZED)
+  java.io.RandomAccessFile(file,"rw").use{it.setLength(0);it.write(ByteArray(44))}
+  rec.startRecording();check(rec.recordingState==android.media.AudioRecord.RECORDSTATE_RECORDING);running=true
+  worker=Thread({
+   try{
+    java.io.RandomAccessFile(file,"rw").use{out->
+     out.seek(44)
+     val samples=ShortArray(1024);val bytes=ByteArray(2048)
+     var low=0f;var mid=0f
+     val lowAlpha=(1-kotlin.math.exp(-2*kotlin.math.PI*250/rate)).toFloat()
+     val midAlpha=(1-kotlin.math.exp(-2*kotlin.math.PI*2500/rate)).toFloat()
+     while(running){
+      val n=rec.read(samples,0,samples.size)
+      if(n<=0){if(running)error("Audio read failed: "+n);break}
+      if(paused){peak=0;bands=floatArrayOf(0f,0f,0f);continue}
+      var p=0;var l=0f;var m=0f;var h=0f
+      for(i in 0 until n){
+       val v=samples[i].toInt();p=maxOf(p,kotlin.math.abs(v));bytes[i*2]=v.toByte();bytes[i*2+1]=(v shr 8).toByte()
+       val x=v/32768f;low+=lowAlpha*(x-low);mid+=midAlpha*(x-mid)
+       l+=low*low;m+=(mid-low)*(mid-low);h+=(x-mid)*(x-mid)
+      }
+      out.write(bytes,0,n*2);peak=p.coerceAtMost(32767)
+      bands=floatArrayOf(l,m,h).map{kotlin.math.sqrt(it/n)*5f}.map{it.coerceIn(0f,1f)}.toFloatArray()
+     }
+     val length=out.length()-44
+     require(length in 0..4294967259L)
+     val header=java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+     header.put("RIFF".toByteArray()).putInt((length+36).toInt()).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1.toShort()).putShort(1.toShort()).putInt(rate).putInt(rate*2).putShort(2.toShort()).putShort(16.toShort()).put("data".toByteArray()).putInt(length.toInt())
+     out.seek(0);out.write(header.array())
+    }
+   }catch(t:Throwable){failure=t;running=false}
+  },"ApexPulse").apply{start()}
+ }
+ fun pause(){legacy?.pause();paused=true}
+ fun resume(){legacy?.resume();paused=false}
+ fun stop(){legacy?.let{it.stop();return};running=false;runCatching{input?.stop()};worker?.join(2000);check(worker?.isAlive!=true);failure?.let{throw IllegalStateException("PCM capture failed",it)};check(file.length()>44)}
+ fun release(){running=false;runCatching{input?.stop()};runCatching{worker?.join(2000)};runCatching{input?.release()};runCatching{legacy?.release()}}
 }
