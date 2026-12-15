@@ -166,21 +166,38 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
  if(tab==3 || tab==4){
   Text("APEX / BROADCAST STUDIO",color=accent,style=MaterialTheme.typography.titleLarge)
   Text(tr("Live timing • Producer desk • Offline simulation","Live timing • Regie • Offline simulatie"),style=MaterialTheme.typography.bodySmall)
-  Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=panel,contentColor=Color.White)){
-   Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+  Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(28.dp),colors=CardDefaults.cardColors(containerColor=Color(0xFF151126),contentColor=Color.White)){
+   Column(Modifier.background(Brush.verticalGradient(listOf(Color(0xFF25183D),Color(0xFF101522),Color(0xFF151126)))).padding(18.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-     Text("APEX AUDIO / CH 01",color=accent,style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f))
-     Text(if(testing && recorder!=null)"MIC CHECK" else if(paused)"PAUSED" else if(recorder!=null)"● ON AIR" else "STANDBY",color=if(recorder!=null)accent else Color(0xFF55D98B))
+     Text("APEX / FLOW",color=Color(0xFFD8B4FE),style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f))
+     Text(if(testing && recorder!=null)"MIC CHECK" else if(paused)"PAUSED" else if(recorder!=null)"● ON AIR" else "Ready to go",color=if(recorder!=null)accent else Color(0xFF55D98B))
     }
-    Text(if(countdown>0)countdown.toString() else "%02d:%02d".format(seconds/60,seconds%60),style=MaterialTheme.typography.displayMedium)
-    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(80.dp).background(Color(0xFF0B1017))){
-     val step=size.width/100
-     for(i in 0..4)drawLine(Color(0xFF303640),androidx.compose.ui.geometry.Offset(0f,size.height*i/4),androidx.compose.ui.geometry.Offset(size.width,size.height*i/4))
-     peaks.forEachIndexed{i,v->drawLine(if(v>.95f)Color(0xFFFFB34F)else accent,androidx.compose.ui.geometry.Offset(i*step,size.height*(.5f-v*.48f)),androidx.compose.ui.geometry.Offset(i*step,size.height*(.5f+v*.48f)),strokeWidth=step*.7f)}
+    Text(if(countdown>0)countdown.toString() else "%02d:%02d".format(seconds/60,seconds%60),style=MaterialTheme.typography.displayLarge,color=Color(0xFFF5EEFF))
+    val smoothLevel by androidx.compose.animation.core.animateFloatAsState(amplitude,animationSpec=androidx.compose.animation.core.tween(120),label="input")
+    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(100.dp).clip(RoundedCornerShape(20.dp)).background(Brush.horizontalGradient(listOf(Color(0xFF211539),Color(0xFF10283A))))){
+     val values=if(peaks.isEmpty())listOf(0f,0f)else listOf(0f)+peaks
+     val step=size.width/(values.size-1).coerceAtLeast(1)
+     val path=androidx.compose.ui.graphics.Path()
+     val lower=androidx.compose.ui.graphics.Path()
+     values.forEachIndexed{i,v->
+      val x=i*step;val y=size.height*(.5f-v*.44f)
+      if(i==0){path.moveTo(x,y);lower.moveTo(x,size.height-y)}
+      else{
+       val prevY=size.height*(.5f-values[i-1]*.44f)
+       path.cubicTo(x-step/2,prevY,x-step/2,y,x,y)
+       lower.cubicTo(x-step/2,size.height-prevY,x-step/2,size.height-y,x,size.height-y)
+      }
+     }
+     drawLine(Color(0xFF55436F),androidx.compose.ui.geometry.Offset(0f,size.height/2),androidx.compose.ui.geometry.Offset(size.width,size.height/2),1.dp.toPx())
+     val glow=Brush.horizontalGradient(listOf(Color(0xFFB084FF),Color(0xFFFF65C3),Color(0xFF65E8FF)))
+     listOf(path,lower).forEach{wave->
+      drawPath(wave,glow,alpha=.16f,style=androidx.compose.ui.graphics.drawscope.Stroke(9.dp.toPx(),cap=androidx.compose.ui.graphics.StrokeCap.Round))
+      drawPath(wave,glow,style=androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx(),cap=androidx.compose.ui.graphics.StrokeCap.Round))
+     }
     }
-    val db=20*kotlin.math.log10(amplitude.coerceAtLeast(.001f).toDouble())
-    Row(horizontalArrangement=Arrangement.spacedBy(2.dp)){
-     repeat(30){i->Box(Modifier.weight(1f).height(16.dp).background(if(db>=-60+i*2)if(i>=28)accent else if(i>=23)Color(0xFFFFB34F)else Color(0xFF55D98B) else Color(0xFF303640)))}
+    val db=20*kotlin.math.log10(smoothLevel.coerceAtLeast(.001f).toDouble())
+    Box(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(50)).background(Color(0xFF332B49))){
+     Box(Modifier.fillMaxWidth(((db+60)/60).toFloat().coerceIn(0f,1f)).fillMaxHeight().background(Brush.horizontalGradient(listOf(Color(0xFF65E8FF),Color(0xFFB084FF),Color(0xFFFF65C3)))))
     }
     Text("%.1f dBFS  •  ".format(db)+tr("Peak ","Piek ")+"%.1f dBFS".format(20*kotlin.math.log10(peakHold.coerceAtLeast(.001f).toDouble()))+"  •  "+tr("Markers ","Markeringen ")+markerCount,style=MaterialTheme.typography.bodySmall)
     if(amplitude>.95f)Text(tr("INPUT HOT: move away from microphone","INGANG TE HARD: neem afstand van microfoon"),color=Color(0xFFFFB34F))
@@ -189,14 +206,16 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
       if(recorder!=null){finish(!testing);testing=false}
       else if(countdown>0){countdown=0;testing=false}
       else{testing=false;if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED){if(preRoll==0)start()else countdown=preRoll}else permission.launch(Manifest.permission.RECORD_AUDIO)}
-     },colors=ButtonDefaults.buttonColors(containerColor=accent,contentColor=Color.White)){Text(if(recorder!=null)if(testing)"STOP TEST" else "■ SAVE" else if(countdown>0)"CANCEL" else "● REC")}
-     OutlinedButton(onClick={togglePause()},enabled=recorder!=null && !testing && Build.VERSION.SDK_INT>=24){Text(if(paused)"RESUME" else "PAUSE")}
-     OutlinedButton(onClick={markerCount++;logFrame(org.json.JSONObject().put("marker","manual"))},enabled=recorder!=null && !testing && !paused){Text("MARK")}
-     OutlinedButton(onClick={discardConfirm=true},enabled=recorder!=null && !testing){Text("DISCARD")}
+     },colors=ButtonDefaults.buttonColors(containerColor=Color(0xFF8B46D8),contentColor=Color.White)){Text(if(recorder!=null)if(testing)tr("End check","Stop test") else tr("Save take","Sla opname op") else if(countdown>0)tr("Cancel","Annuleer") else tr("● Record","● Opnemen"))}
+     OutlinedButton(onClick={togglePause()},enabled=recorder!=null && !testing && Build.VERSION.SDK_INT>=24){Text(if(paused)tr("Resume","Hervat") else tr("Pause","Pauze"))}
+     OutlinedButton(onClick={markerCount++;logFrame(org.json.JSONObject().put("marker","manual"))},enabled=recorder!=null && !testing && !paused){Text(tr("Mark","Markeer"))}
+     OutlinedButton(onClick={discardConfirm=true},enabled=recorder!=null && !testing){Text(tr("Discard","Verwijder"))}
     }
     OutlinedButton(onClick={testing=true;if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)start()else permission.launch(Manifest.permission.RECORD_AUDIO)},enabled=recorder==null && countdown==0){Text(tr("Microphone check","Microfoontest"))}
     OutlinedTextField(value=sessionName,onValueChange={sessionName=it},enabled=recorder==null && countdown==0,label={Text(tr("Session title","Sessietitel"))},singleLine=true,modifier=Modifier.fillMaxWidth())
-    Text(tr("Recording configuration","Opnameconfiguratie"),style=MaterialTheme.typography.titleMedium)
+    var expanded by remember { mutableStateOf(false) }
+    TextButton(onClick={expanded=!expanded}){Text(tr("Audio settings","Audio-instellingen") + if(expanded) "  ▴" else "  ▾",color=Color(0xFFD8B4FE))}
+    if(expanded){
     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
      listOf("64k / 22kHz","128k / 44kHz","192k / 44kHz").forEachIndexed{i,v->FilterChip(selected=quality==i,onClick={quality=i;prefs.edit().putInt("audio_quality",i).apply()},enabled=recorder==null && countdown==0,label={Text(v)})}
     }
@@ -205,6 +224,7 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
     }
     Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
      listOf(0,3,5).forEach{n->FilterChip(selected=preRoll==n,onClick={preRoll=n;prefs.edit().putInt("audio_countdown",n).apply()},enabled=recorder==null && countdown==0,label={Text(if(n==0)"Instant" else "$n s")})}
+    }
     }
     if(status.isNotBlank())Text(status,style=MaterialTheme.typography.bodySmall)
    }
