@@ -387,6 +387,55 @@ private class RaceEngine(seed:Int,private val training:Int=0) {
  var cars=grid.indices.shuffled(random).mapIndexed { i,id -> Agent(id,-i/2*9.0,0.0,if(i%2==0)-3.0 else 3.0,if(i%2==0)-3.0 else 3.0,"GRID") }
  init { if(training==1) cars=cars.mapIndexed{i,a->a.copy(distance=length*.45-i*10.0,speed=42.0,lane=if(i==1)3.0 else -3.0,target=if(i==1)3.0 else -3.0)}; if(training==2) cars=cars.mapIndexed{i,a->a.copy(distance=length*.85-i*12.0,speed=48.0)} }
  var time=0.0
+ data class Broadcast(val title:String,val en:String,val nl:String,val tipEn:String,val tipNl:String,val at:Double)
+ val broadcast=mutableListOf<Broadcast>()
+ private val initialRanks=cars.sortedByDescending{it.distance}.mapIndexed{i,a->a.id to i+1}.toMap()
+ private data class Snapshot(val time:Double,val ranks:Map<Int,Int>,val gaps:Map<Pair<Int,Int>,Double>)
+ private val history=mutableListOf<Snapshot>()
+ private val broadcastCooldown=mutableMapOf<String,Double>()
+ private var nextSample=1.0
+ private fun publish(key:String,title:String,en:String,nl:String,tipEn:String,tipNl:String){
+  if(time-(broadcastCooldown[key]?:-100.0)<20.0)return
+  broadcastCooldown[key]=time
+  broadcast.add(Broadcast(title,en,nl,tipEn,tipNl,time))
+  while(broadcast.size>12)broadcast.removeAt(0)
+ }
+ private fun analyse(){
+  if(time<nextSample)return
+  nextSample=time+1.0
+  val ranks=cars.mapIndexed{i,a->a.id to i+1}.toMap()
+  val gaps=mutableMapOf<Pair<Int,Int>,Double>()
+  for(i in 1 until cars.size){
+   val a=cars[i];val b=cars[i-1]
+   if(a.speed>10 && b.speed>10 && b.distance-a.distance<length){
+    gaps[a.id to b.id]=(b.distance-a.distance)/b.speed
+   }
+  }
+  val previous=history.firstOrNull{time-it.time in 19.0..22.0}
+  val mover=cars.maxByOrNull{a->(initialRanks[a.id]?:1)-(ranks[a.id]?:1)}
+  if(mover!=null){
+   val from=initialRanks.getValue(mover.id);val to=ranks.getValue(mover.id);val gain=from-to
+   if(gain>=2 && time>5)publish("grid"+mover.id+"-"+gain,"POSITION GAIN",grid[mover.id].name+" has gained "+gain+" positions: P"+from+" to P"+to+" since the start.",grid[mover.id].name+" heeft "+gain+" plaatsen gewonnen: P"+from+" naar P"+to+".","Explain how this changes their race.","Leg uit wat dit betekent voor de race.")
+  }
+  if(previous!=null){
+   val closing=gaps.entries.mapNotNull{e->previous.gaps[e.key]?.let{old->Triple(e.key,old-e.value,e.value)}}.filter{it.second>=.5}.maxByOrNull{it.second}
+   if(closing!=null){
+    val (pair,gain,current)=closing
+    val a=grid[pair.first].name;val b=grid[pair.second].name
+    val amount=String.format(java.util.Locale.US,"%.1f",gain)
+    val gapNow=String.format(java.util.Locale.US,"%.1f",current)
+    publish("closing"+pair,"CLOSING GAP",a+" has gained approximately "+amount+"s on "+b+" in the last 20s. Estimated gap: "+gapNow+"s.",a+" heeft ongeveer "+amount+"s gewonnen op "+b+" in de laatste 20s. Geschat verschil: "+gapNow+"s.","Describe the pressure and possible next move.","Beschrijf de druk en mogelijke volgende actie.")
+   }
+  }
+  val battle=gaps.entries.filter{it.value in 0.0..0.8}.minByOrNull{ranks[it.key.first]?:99}
+  if(battle!=null && time>5){
+   val a=grid[battle.key.first].name;val b=grid[battle.key.second].name
+   val pos=ranks.getValue(battle.key.second)
+   publish("duel"+battle.key,"CLOSE BATTLE",a+" is within an estimated 0.8s of "+b+" for P"+pos+".",a+" zit op naar schatting minder dan 0,8s van "+b+" voor P"+pos+".","Watch their lines into the next corner.","Let op hun lijnen in de volgende bocht.")
+  }
+  history.add(Snapshot(time,ranks,gaps))
+  while(history.isNotEmpty() && time-history.first().time>23)history.removeAt(0)
+ }
  val events=mutableListOf<String>()
  private val lastAlert=mutableMapOf<String,Double>()
  private fun alert(key:String,message:String){if(time-(lastAlert[key]?:-100.0)>8){events.add(message);lastAlert[key]=time}}
@@ -462,6 +511,7 @@ private class RaceEngine(seed:Int,private val training:Int=0) {
     }
    }
   }
+  analyse()
   while(events.size>30)events.removeAt(0)
  }
 }
@@ -533,6 +583,18 @@ private fun PhysicsRace(dutch:Boolean,mode:Int=0){
     }
    }
    Text(tr("2026 race numbers • simulated race","Startnummers 2026 • gesimuleerde race"),fontSize=12.sp)
+  }
+ }
+ Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=Color(0xFF151922),contentColor=Color.White)){
+  Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+   Text(tr("COMMENTARY DESK","COMMENTAARDESK"),color=Color(0xFFFF4055),fontWeight=FontWeight.Bold)
+   if(engine.broadcast.isEmpty())Text(tr("Introduce the grid, race leader and opening battles.","Introduceer de startopstelling, leider en eerste duels."),fontSize=13.sp)
+   engine.broadcast.takeLast(3).asReversed().forEach{hint->
+    Text(if(!dutch)hint.title else when(hint.title){"POSITION GAIN"->"PLAATSEN GEWONNEN";"CLOSING GAP"->"GAT WORDT KLEINER";else->"SPANNEND DUEL"},color=Color(0xFF65B9FF),fontWeight=FontWeight.Bold,fontSize=11.sp)
+    Text(if(dutch)hint.nl else hint.en,fontSize=14.sp)
+    Text(if(dutch)hint.tipNl else hint.tipEn,color=Color(0xFFABB5C4),fontSize=12.sp)
+    Text(tr("Race time ","Racetijd ")+hint.at.toInt()+"s",color=Color(0xFFABB5C4),fontSize=10.sp)
+   }
   }
  }
  Text(tr("LIVE EVENTS","LIVE GEBEURTENISSEN"),color=Color(0xFFFF4055),fontWeight=FontWeight.Bold)
