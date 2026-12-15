@@ -344,7 +344,10 @@ private fun LiveCircuit(current:SimLap,next:SimLap,phase:Float){
  }
 }
 
-private data class Agent(val id:Int,val distance:Double,val speed:Double,val lane:Double,val target:Double,val action:String,val wear:Double=0.0)
+private enum class RaceTyre(val grip:Double,val wearRate:Double,val label:String){
+ SOFT(1.06,0.00065,"S"),MEDIUM(1.0,0.00040,"M"),HARD(.96,0.00024,"H")
+}
+private data class Agent(val id:Int,val distance:Double,val speed:Double,val lane:Double,val target:Double,val action:String,val wear:Double=0.0,val tyre:RaceTyre=RaceTyre.MEDIUM,val stops:Int=0,val pitRemaining:Double=0.0,val pitLap:Int=-1)
 private fun physicsTrack(w:Float,h:Float):Path {
  return Path().apply{
      moveTo(w*.18f,h*.77f);lineTo(w*.70f,h*.77f)
@@ -380,12 +383,12 @@ private class TrackGeometry(val length:Double) {
  }
 }
 
-private class RaceEngine(seed:Int,private val training:Int=0) {
+private class RaceEngine(seed:Int,private val training:Int=0,private val totalLaps:Int=3) {
  val length=3200.0
  private val geometry=TrackGeometry(length)
  private val random=kotlin.random.Random(seed)
  var cars=grid.indices.shuffled(random).mapIndexed { i,id -> Agent(id,-i/2*9.0,0.0,if(i%2==0)-3.0 else 3.0,if(i%2==0)-3.0 else 3.0,"GRID") }
- init { if(training==1) cars=cars.mapIndexed{i,a->a.copy(distance=length*.45-i*10.0,speed=42.0,lane=if(i==1)3.0 else -3.0,target=if(i==1)3.0 else -3.0)}; if(training==2) cars=cars.mapIndexed{i,a->a.copy(distance=length*.85-i*12.0,speed=48.0)} }
+ init { cars=cars.map{it.copy(tyre=RaceTyre.values()[random.nextInt(3)])}; if(training==1) cars=cars.mapIndexed{i,a->a.copy(distance=length*.45-i*10.0,speed=42.0,lane=if(i==1)3.0 else -3.0,target=if(i==1)3.0 else -3.0)}; if(training==2) cars=cars.mapIndexed{i,a->a.copy(distance=length*.85-i*12.0,speed=48.0)} }
  var time=0.0
  var assistance=0
  data class Broadcast(val key:String,val title:String,val titleNl:String,val en:String,val nl:String,val tipEn:String,val tipNl:String,val at:Double,val score:Int)
@@ -413,7 +416,7 @@ private class RaceEngine(seed:Int,private val training:Int=0) {
   val old20=history.minByOrNull{kotlin.math.abs(time-it.time-20)}?.takeIf{time-it.time in 18.0..22.0}
   val old30=history.minByOrNull{kotlin.math.abs(time-it.time-30)}?.takeIf{time-it.time in 28.0..32.0}
   for(i in 1 until cars.size){
-   val a=cars[i];val b=cars[i-1];val pair=a.id to b.id
+   val a=cars[i];val b=cars[i-1];if(a.pitRemaining>0 || b.pitRemaining>0)continue;val pair=a.id to b.id
    val marker=kotlin.math.floor(a.distance/50).toInt()
    val ta=crossing.getValue(a.id)[marker];val tb=crossing.getValue(b.id)[marker]
    if(ta!=null && tb!=null && ta>=tb)gaps[pair]=ta-tb
@@ -473,9 +476,10 @@ private class RaceEngine(seed:Int,private val training:Int=0) {
   val old=cars
   val proposed=old.map { a ->
    val d=grid[a.id]
-   val ahead=old.filter{it.id!=a.id && kotlin.math.abs(it.lane-a.lane)<2.4 && gap(a,it)>0.01}.minByOrNull{gap(a,it)}
+   if(a.pitRemaining>0) return@map a.copy(pitRemaining=(a.pitRemaining-dt).coerceAtLeast(0.0),speed=0.0,action="PIT")
+   val ahead=old.filter{it.id!=a.id && it.pitRemaining<=0 && kotlin.math.abs(it.lane-a.lane)<2.4 && gap(a,it)>0.01}.minByOrNull{gap(a,it)}
    val g=ahead?.let{gap(a,it)}?:length
-   val grip=1.0-a.wear*.22
+   val grip=a.tyre.grip*(1.0-a.wear*.35)
    val base=limit(a.distance,a.lane,grip)*(0.88+(d.pace+d.car-170)*.004)
    var desired=base
    for(k in 1..8){
@@ -489,10 +493,10 @@ private class RaceEngine(seed:Int,private val training:Int=0) {
    var target=a.target
    var action=if(ahead!=null && g in 9.0..45.0 && limit(a.distance)>65)"SLIPSTREAM" else "RACE"
    val aggression=(100-d.consistency)*.025+.75
-   val behind=old.filter{it.id!=a.id && gap(it,a) in 7.0..22.0 && it.speed>a.speed+1.5}.minByOrNull{gap(it,a)}
+   val behind=old.filter{it.id!=a.id && it.pitRemaining<=0 && gap(it,a) in 7.0..22.0 && it.speed>a.speed+1.5}.minByOrNull{gap(it,a)}
    if(behind!=null && limit(a.distance)<65 && kotlin.math.abs(behind.lane-a.lane)>2.4 && gap(behind,a)>14){
     val defend=behind.lane.coerceIn(-3.8,3.8)
-    if(old.none{b->b.id!=a.id && kotlin.math.abs(b.lane-defend)<2.5 && minOf(gap(a,b),gap(b,a))<15}){
+    if(old.none{b->b.id!=a.id && b.pitRemaining<=0 && kotlin.math.abs(b.lane-defend)<2.5 && minOf(gap(a,b),gap(b,a))<15}){
      target=defend;action="DEFEND"
     }
    }
@@ -506,20 +510,34 @@ private class RaceEngine(seed:Int,private val training:Int=0) {
     desired=minOf(desired,maxOf(0.0,ahead.speed+(g-7.0)*.7));if(action!="ATTACK")action="FOLLOW"
    }
    val speed=(a.speed+(desired-a.speed).coerceIn(-12*dt,(5.5+(d.car-85)*.12)*dt)).coerceAtLeast(0.0)
-   a.copy(distance=advance(a,speed,lane,dt),speed=speed,lane=lane,target=target,action=action,wear=(a.wear+dt*(.00035+speed*.000003)).coerceAtMost(1.0))
+   a.copy(distance=advance(a,speed,lane,dt),speed=speed,lane=lane,target=target,action=action,wear=(a.wear+dt*(a.tyre.wearRate+speed*.000003)).coerceAtMost(1.0))
   }
   // Reject moves into occupied space, including simultaneous lane changes.
   val accepted=mutableListOf<Agent>()
   proposed.sortedByDescending{it.distance}.forEach { p ->
    val a=old.first{it.id==p.id}
-   fun occupied(c:Agent)= (accepted+old.filter{b->b.id!=c.id && accepted.none{it.id==b.id}}).any{b->b.id!=c.id && kotlin.math.abs(b.lane-c.lane)<2.3 && minOf(gap(c,b),gap(b,c))<6.0}
+   if(p.pitRemaining>0 || a.pitRemaining>0){accepted.add(p);return@forEach}
+   fun occupied(c:Agent)= (accepted+old.filter{b->b.id!=c.id && accepted.none{it.id==b.id}}).any{b->b.id!=c.id && b.pitRemaining<=0 && kotlin.math.abs(b.lane-c.lane)<2.3 && minOf(gap(c,b),gap(b,c))<6.0}
    var candidate=p
    if(occupied(candidate))candidate=p.copy(distance=advance(a,p.speed,a.lane,dt),lane=a.lane,target=a.lane)
    if(occupied(candidate))candidate=a.copy(speed=(a.speed-15*dt).coerceAtLeast(0.0),action="BLOCKED")
    accepted.add(candidate)
   }
   val before=old.sortedByDescending{it.distance}
-  cars=accepted.sortedByDescending{it.distance}
+  cars=accepted.map{p->
+   val prior=old.first{it.id==p.id}
+   val lap=kotlin.math.floor(p.distance/length).toInt()
+   val crossed=lap>kotlin.math.floor(prior.distance/length).toInt()
+   if(prior.pitRemaining>0 && p.pitRemaining<=0){
+    val next=if(p.tyre==RaceTyre.HARD)RaceTyre.MEDIUM else if(totalLaps-lap>8)RaceTyre.HARD else RaceTyre.MEDIUM
+    offer("exit"+p.id+"-"+p.stops,"PIT EXIT","PIT UIT",grid[p.id].name+" rejoins on fresh "+next.name.lowercase()+" tyres.",grid[p.id].name+" keert terug op nieuwe "+next.label+"-banden.","Watch the gap after the stop.","Let op het verschil na de stop.",75)
+    p.copy(tyre=next,wear=0.0,action="RACE")
+   }else if(training==0 && crossed && lap>=1 && lap<totalLaps-1 && p.stops<3 && (p.wear>=.55 || (p.stops==0 && lap>=totalLaps/2 && totalLaps>=6))){
+    val delay=18.0+random.nextDouble(2.0,4.0)
+    offer("pit"+p.id+"-"+lap,"PIT STOP","PITSTOP",grid[p.id].name+" pits after "+lap+" laps on "+p.tyre.name.lowercase()+" tyres.",grid[p.id].name+" maakt een pitstop na "+lap+" ronden op "+p.tyre.label+"-banden.","Follow the positions lost during the stop.","Volg het positieverlies tijdens de stop.",85)
+    p.copy(pitRemaining=delay,stops=p.stops+1,pitLap=lap,speed=0.0,action="PIT")
+   }else p
+  }.sortedByDescending{it.distance}
   cars.take(8).forEachIndexed{i,a->if(before.indexOfFirst{it.id==a.id}>i && time>1){
    alert("pass"+a.id,grid[a.id].name+" → P"+(i+1))
   }}
@@ -552,7 +570,7 @@ private fun PhysicsRace(dutch:Boolean,mode:Int=0){
  var laps by rememberSaveable{mutableStateOf(3)}
  var training by rememberSaveable{mutableStateOf(1)}
  val total=if(mode==2)1 else laps
- val engine=remember(seed,reset,mode,training,laps){RaceEngine(seed,if(mode==2)training else 0)}
+ val engine=remember(seed,reset,mode,training,laps){RaceEngine(seed,if(mode==2)training else 0,total)}
  var running by remember{mutableStateOf(false)}
  var fast by remember{mutableStateOf(false)}
  var revision by remember{mutableStateOf(0)}
@@ -604,7 +622,7 @@ private fun PhysicsRace(dutch:Boolean,mode:Int=0){
      val dist=(((a.distance%engine.length+engine.length)%engine.length)/engine.length).toFloat()*m.length
      val pos=m.getPosition(dist);val tangent=m.getTangent(dist)
      val lateral=Offset(-tangent.y,tangent.x)*(a.lane.toFloat()*2.5.dp.toPx())
-     val center=pos+lateral
+     val center=pos+lateral+if(a.pitRemaining>0)Offset(0f,22.dp.toPx())else Offset.Zero
      val angle=kotlin.math.atan2(tangent.y,tangent.x)*180f/kotlin.math.PI.toFloat()
      val raceNumber=grid[a.id].number
      drawCircle(Color(0xFF080B10),7.5.dp.toPx(),center)
@@ -644,8 +662,9 @@ private fun PhysicsRace(dutch:Boolean,mode:Int=0){
    Spacer(Modifier.width(6.dp))
    Text(grid[a.id].name.substringAfterLast(" "),Modifier.weight(1.6f),color=Color.White,fontSize=13.sp)
    Text((a.speed*3.6).toInt().toString()+" km/h",Modifier.weight(1f),color=Color.White,fontSize=11.sp)
-   Text(a.action,Modifier.weight(1.1f),color=if(a.action=="ATTACK")Color(0xFF55D98B)else Color(0xFFABB5C4),fontSize=9.sp)
+   Box(Modifier.size(19.dp).background(when(a.tyre){RaceTyre.SOFT->Color(0xFFFF4055);RaceTyre.MEDIUM->Color(0xFFFFD84D);RaceTyre.HARD->Color.White},androidx.compose.foundation.shape.CircleShape),contentAlignment=Alignment.Center){Text(a.tyre.label,color=Color.Black,fontSize=10.sp,fontWeight=FontWeight.Bold)}
+   Text(if(a.pitRemaining>0)"PIT "+a.pitRemaining.toInt()+"s" else (a.wear*100).toInt().toString()+"% / "+a.stops,Modifier.weight(1.1f),color=if(a.action=="ATTACK")Color(0xFF55D98B)else Color(0xFFABB5C4),fontSize=9.sp)
   }
  }
- Text(tr("Prototype: simplified dry-track physics, not real telemetry.","Prototype: vereenvoudigde fysica op droge baan, geen echte telemetrie."),fontSize=11.sp)
+ Text(tr("S/M/H = tyre compound • wear % / stops. Pit stops use a simplified time-loss model.","S/M/H = bandentype • slijtage % / stops. Pitstops gebruiken een vereenvoudigd tijdverliesmodel."),fontSize=11.sp)
 }
