@@ -702,9 +702,6 @@ private fun PhysicsRace(dutch:Boolean,mode:Int=0){
  for(row in circuits.indices.chunked(3))Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
   row.forEach{i->FilterChip(selected=circuitIndex==i,onClick={running=false;circuitIndex=i},label={Text(circuits[i].name,fontSize=10.sp)})}
  }
- Canvas(Modifier.fillMaxWidth().height(80.dp)){
-  drawPath(physicsTrack(size.width,size.height,engine.circuit),Color(0xFFABB5C4),style=Stroke(3.dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round))
- }
  Text(tr("Lap ","Ronde ")+((leader.distance/engine.length).toInt()+1).coerceIn(1,total)+" / "+total+"  •  "+if(done) "FINISH" else if(engine.time<engine.yellowUntil)"YELLOW" else if(running)"GREEN" else "PAUSED")
  if(mode==1) Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
   listOf(3,12,25).forEach{n->FilterChip(selected=laps==n,onClick={running=false;laps=n},label={Text("$n L")})}
@@ -732,20 +729,20 @@ private fun PhysicsRace(dutch:Boolean,mode:Int=0){
     val w=size.width;val h=size.height
     val side=minOf(w,h)
     val track=physicsTrack(side,side,engine.circuit).apply{translate(Offset((w-side)/2,(h-side)/2))}
-    drawPath(track,Color(0xFF080B10),style=Stroke(39.dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round))
-    drawPath(track,if(engine.wetness.average()>.35)Color(0xFF435B70)else Color(0xFF657181),style=Stroke(35.dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round))
+    drawPath(track,Color(0xFF080B10),style=Stroke(9.dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round))
+    drawPath(track,if(engine.wetness.average()>.35)Color(0xFF435B70)else Color(0xFF657181),style=Stroke(6.dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round))
     val m=PathMeasure();m.setPath(track,true)
     cars.asReversed().forEach{a->
      if(a.retired)return@forEach
      val dist=(((a.distance%engine.length+engine.length)%engine.length)/engine.length).toFloat()*m.length
      val pos=m.getPosition(dist);val tangent=m.getTangent(dist)
-     val lateral=Offset(-tangent.y,tangent.x)*(a.lane.toFloat()*2.5.dp.toPx())
+     val lateral=Offset(-tangent.y,tangent.x)*(a.lane.toFloat()*.65.dp.toPx())
      val center=pos+lateral+if(a.pitRemaining>0)Offset(0f,22.dp.toPx())else Offset.Zero
      val angle=kotlin.math.atan2(tangent.y,tangent.x)*180f/kotlin.math.PI.toFloat()
      val raceNumber=grid[a.id].number
-     drawCircle(Color(0xFF080B10),7.5.dp.toPx(),center)
-     drawCircle(palette[a.id%palette.size],6.5.dp.toPx(),center)
-     drawContext.canvas.nativeCanvas.drawText(raceNumber.toString(),center.x,center.y+3.dp.toPx(),android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{color=android.graphics.Color.BLACK;textSize=9.sp.toPx();textAlign=android.graphics.Paint.Align.CENTER;isFakeBoldText=true})
+     drawCircle(Color(0xFF080B10),5.5.dp.toPx(),center)
+     drawCircle(palette[a.id%palette.size],4.5.dp.toPx(),center)
+     drawContext.canvas.nativeCanvas.drawText(raceNumber.toString(),center.x,center.y+2.dp.toPx(),android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{color=android.graphics.Color.BLACK;textSize=6.sp.toPx();textAlign=android.graphics.Paint.Align.CENTER;isFakeBoldText=true})
 
     }
    }
