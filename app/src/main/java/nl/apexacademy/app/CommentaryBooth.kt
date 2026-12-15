@@ -39,6 +39,7 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
  val folder=remember { File(context.filesDir,"commentary").apply { mkdirs() } }
  val prefs=remember { context.getSharedPreferences("commentary_reviews",0) }
  fun library()=folder.listFiles()?.filter { it.extension in listOf("m4a","wav") && it.length()>0 }?.sortedByDescending { it.lastModified() } ?: emptyList()
+ val recovered=remember { recoverPulseFiles(folder,prefs) }
  var files by remember { mutableStateOf(library()) }
  var recorder by remember { mutableStateOf<PulseCapture?>(null) }
  var pending by remember { mutableStateOf<File?>(null) }
@@ -48,7 +49,7 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
  var deleteTarget by remember { mutableStateOf<File?>(null) }
  var started by remember { mutableStateOf(0L) }
  var seconds by remember { mutableStateOf(0L) }
- var status by remember { mutableStateOf("") }
+ var status by remember { mutableStateOf(if(recovered>0)tr("$recovered recording(s) recovered","$recovered opname(n) hersteld")else "") }
  var assignment by remember { mutableStateOf(0) }
  var tier by remember { mutableStateOf(0) }
  var countdown by remember { mutableStateOf(0) }
@@ -123,13 +124,14 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
     prefs.edit().putInt(target.name+"_assignment",assignment).putInt(target.name+"_tier",tier).putLong(target.name+"_seconds",seconds).putInt(target.name+"_studio_tab",tab).putString(target.name+"_title",sessionName.trim()).putInt(target.name+"_markers",markerCount).putInt(target.name+"_hot_samples",hotSamples).apply()
     files=library(); if(tab==0){selected=target;tab=1}
     status=tr("Recording saved","Opname opgeslagen")
-   } else { file.delete(); sidecar?.delete(); status=tr("Could not save recording","Opname opslaan mislukt") }
-  } else { file?.delete(); sidecar?.delete(); if(save && !testing) status=tr("Recording too short or unavailable","Opname te kort of niet beschikbaar") }
+   } else { status=tr("Save failed; recording retained for recovery","Opslaan mislukt; opname bewaard voor herstel") }
+  } else if(save && !testing && file!=null && active.extension==".wav" && file.length()>44) { status=tr("Recording interrupted; recovery available when reopening the studio","Opname onderbroken; herstel bij heropenen van de studio") } else { file?.delete(); sidecar?.delete(); if(save && !testing) status=tr("Recording too short or unavailable","Opname te kort of niet beschikbaar") }
  }
  fun start() {
   if(recorder!=null) return
   stopPlayback()
-  val file=File(folder,UUID.randomUUID().toString()+".tmp")
+  if(folder.usableSpace<32L*1024*1024){status=tr("Not enough storage to record","Onvoldoende opslagruimte");return}
+  val file=File(folder,UUID.randomUUID().toString()+if(usePcm && !testing)".pcm.tmp" else ".tmp")
   var candidate:PulseCapture?=null
   try {
    val active=PulseCapture(context,file,quality,source,usePcm,PulseEffects(gainDb,gateOn,gateDb,compressorOn,limiterOn,bassDb,presenceDb,airDb))
@@ -148,7 +150,9 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
   if(countdown>0) { delay(1000); if(countdown==1) { countdown=0; start() } else countdown-- }
  }
  LaunchedEffect(recorder) {
-  while(recorder!=null) { seconds=audioMillis()/1000; amplitude=if(paused)0f else runCatching { (recorder?.maxAmplitude ?: 0)/32767f }.getOrDefault(0f); bands=if(paused)listOf(0f,0f,0f)else recorder?.bands?.toList()?:listOf(0f,0f,0f); if(!paused){peaks=(peaks+amplitude).takeLast(100);peakHold=maxOf(peakHold,amplitude);if(amplitude>.95f)hotSamples++}; delay(33) }
+  while(recorder!=null) {
+   if(recorder?.failed==true || folder.usableSpace<16L*1024*1024){finish(true);status=tr("Recording stopped for safety. Check archive or reopen studio for recovery.","Opname veilig gestopt. Controleer archief of heropen studio voor herstel.");break}
+   seconds=audioMillis()/1000; amplitude=if(paused)0f else runCatching { (recorder?.maxAmplitude ?: 0)/32767f }.getOrDefault(0f); bands=if(paused)listOf(0f,0f,0f)else recorder?.bands?.toList()?:listOf(0f,0f,0f); if(!paused){peaks=(peaks+amplitude).takeLast(100);peakHold=maxOf(peakHold,amplitude);if(amplitude>.95f)hotSamples++}; delay(33) }
  }
  DisposableEffect(Unit) {
   onDispose { finish(true); stopPlayback() }
@@ -421,6 +425,7 @@ private class PulseCapture(private val context:android.content.Context,private v
  @Volatile private var failure:Throwable?=null
  @Volatile private var peak=0
  @Volatile var bands=floatArrayOf(0f,0f,0f)
+ val failed:Boolean get()=failure!=null
  val maxAmplitude:Int get()=legacy?.maxAmplitude?:peak
  private val rate=44100
  @android.annotation.SuppressLint("MissingPermission")
@@ -446,6 +451,7 @@ private class PulseCapture(private val context:android.content.Context,private v
      var low=0f;var mid=0f
      val lowAlpha=(1-kotlin.math.exp(-2*kotlin.math.PI*250/rate)).toFloat()
      val midAlpha=(1-kotlin.math.exp(-2*kotlin.math.PI*2500/rate)).toFloat()
+     var checkpoint=android.os.SystemClock.elapsedRealtime()
      while(running){
       val n=rec.read(samples,0,samples.size)
       if(n<=0){if(running)error("Audio read failed: "+n);break}
@@ -457,13 +463,10 @@ private class PulseCapture(private val context:android.content.Context,private v
        l+=low*low;m+=(mid-low)*(mid-low);h+=(x-mid)*(x-mid)
       }
       out.write(bytes,0,n*2);peak=p.coerceAtMost(32767)
+      if(android.os.SystemClock.elapsedRealtime()-checkpoint>=5000){writePulseHeader(out);out.fd.sync();checkpoint=android.os.SystemClock.elapsedRealtime()}
       bands=floatArrayOf(l,m,h).map{kotlin.math.sqrt(it/n)*5f}.map{it.coerceIn(0f,1f)}.toFloatArray()
      }
-     val length=out.length()-44
-     require(length in 0..4294967259L)
-     val header=java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-     header.put("RIFF".toByteArray()).putInt((length+36).toInt()).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1.toShort()).putShort(1.toShort()).putInt(rate).putInt(rate*2).putShort(2.toShort()).putShort(16.toShort()).put("data".toByteArray()).putInt(length.toInt())
-     out.seek(0);out.write(header.array())
+     writePulseHeader(out);out.fd.sync()
     }
    }catch(t:Throwable){failure=t;running=false}
   },"ApexPulse").apply{start()}
@@ -521,4 +524,31 @@ private class PulseProcessor(private val rate:Int,private val config:PulseEffect
   if(config.limiter)x=x.coerceIn(-ceiling,ceiling)
   return (x*32768f).toInt().coerceIn(-32768,32767)
  }
+}
+
+/** Repair only explicitly marked PCM captures; never reinterpret AAC as PCM. */
+private fun writePulseHeader(out:java.io.RandomAccessFile){
+ val length=(out.length()-44).coerceAtLeast(0L) and -2L
+ require(length<=4294967258L)
+ out.setLength(44+length)
+ val header=java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+ header.put("RIFF".toByteArray()).putInt((length+36).toInt()).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1.toShort()).putShort(1.toShort()).putInt(44100).putInt(88200).putShort(2.toShort()).putShort(16.toShort()).put("data".toByteArray()).putInt(length.toInt())
+ out.seek(0);out.write(header.array());out.seek(44+length)
+}
+private fun recoverPulseFiles(folder:File,prefs:android.content.SharedPreferences):Int{
+ var count=0
+ folder.listFiles()?.filter{it.name.endsWith(".pcm.tmp") && it.length()>45}?.forEach{file->
+  runCatching{
+   val target=File(folder,file.nameWithoutExtension+".wav")
+   if(target.exists())return@runCatching
+   java.io.RandomAccessFile(file,"rw").use{writePulseHeader(it);it.fd.sync()}
+   if(file.renameTo(target)){
+    val sidecar=File(folder,target.nameWithoutExtension+".jsonl.tmp")
+    if(sidecar.exists())sidecar.renameTo(File(folder,target.nameWithoutExtension+".jsonl"))
+    prefs.edit().putBoolean(target.name+"_recovered",true).putLong(target.name+"_seconds",(target.length()-44)/88200).apply()
+    count++
+   }
+  }
+ }
+ return count
 }
