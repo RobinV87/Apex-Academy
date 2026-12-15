@@ -1,6 +1,12 @@
 package nl.apexacademy.app
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -161,46 +167,102 @@ private fun DynamicRace(dutch:Boolean) {
  var running by remember { mutableStateOf(false) }
  var fast by rememberSaveable { mutableStateOf(true) }
  var profiles by rememberSaveable { mutableStateOf(false) }
+ var setup by rememberSaveable { mutableStateOf(false) }
+ var feedExpanded by rememberSaveable { mutableStateOf(false) }
  val frames=remember(seed,total,storm){simulate(seed,total,storm)}
  val current=frames[index.coerceIn(0,total)]
  LaunchedEffect(running,index,fast){if(running){delay(if(fast)2000L else 12000L);if(index<total)index++;if(index>=total)running=false}}
- Text(tr("Dynamic F1 simulator","Dynamische F1-simulator"),style=MaterialTheme.typography.headlineMedium)
- Text(tr("Fictional race • 2025-inspired driver roster • Estimated ratings, not official statistics","Fictieve race • Op 2025 geïnspireerde coureurs • Geschatte ratings, geen officiële statistieken"))
- Text("Seed: "+seed)
- Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-  OutlinedButton(onClick={running=false;index=0}){Text(tr("Replay","Herhaal"))}
-  Button(onClick={running=false;index=0;seed=kotlin.random.Random.nextInt(1,Int.MAX_VALUE)}){Text(tr("New race","Nieuwe race"))}
- }
- Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-  FilterChip(selected=total==12,onClick={running=false;index=0;total=12},label={Text("12 laps")})
-  FilterChip(selected=total==25,onClick={running=false;index=0;total=25},label={Text("25 laps")})
-  FilterChip(selected=storm,onClick={running=false;index=0;storm=!storm},label={Text(tr("Rain test","Regentest"))})
- }
- Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-  Button(onClick={running=!running},enabled=index<total){Text(if(running)tr("Pause","Pauze")else tr("Play","Start"))}
-  OutlinedButton(onClick={running=false;index++},enabled=index<total){Text(tr("Next lap","Volgende"))}
-  FilterChip(selected=fast,onClick={fast=!fast},label={Text(if(fast)"2s/lap" else "12s/lap")})
- }
- Text(tr("Lap ","Ronde ")+current.lap+" / "+total,style=MaterialTheme.typography.titleLarge)
- Text(if(index==total)tr("FINISH","FINISH")else if(current.sc>0)"SAFETY CAR" else "GREEN",color=if(current.sc>0)Color(0xFFFFC447)else Color(0xFF55D98B))
- Text(if(current.rain)tr("Wet track","Natte baan")else tr("Dry track","Droge baan"))
- LinearProgressIndicator(progress={index.toFloat()/total},modifier=Modifier.fillMaxWidth())
- Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
-  Text(tr("Race feed","Racefeed"),style=MaterialTheme.typography.titleMedium)
-  current.events.forEach{Text(if(dutch)it.second else it.first)}
- }}
+ val panel=Color(0xFF151922)
+ val accent=Color(0xFFFF4055)
+ val muted=Color(0xFFABB5C4)
+ val progress by animateFloatAsState(index.toFloat()/total,label="raceProgress")
+ val previous=frames[(index-1).coerceAtLeast(0)].entries
  val leader=current.entries.firstOrNull{!it.retired}?.time ?: 0.0
- current.entries.forEachIndexed { pos,e ->
-  HorizontalDivider()
-  Row(Modifier.fillMaxWidth().padding(vertical=5.dp)){
-   Text(if(e.retired)"DNF" else "P"+(pos+1),Modifier.weight(0.65f))
-   Text(grid[e.id].name,Modifier.weight(2f))
-   Text(if(e.retired)"—" else if(pos==0)"LEAD" else "+%.1f".format(e.time-leader),Modifier.weight(1f))
-   Text(e.tyre+" / "+e.age,Modifier.weight(0.8f))
+ Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=panel,contentColor=Color.White)) {
+  Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+   Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+    Text("APEX LIVE",color=accent,fontWeight=FontWeight.Black,fontSize=22.sp,modifier=Modifier.weight(1f))
+    Text(tr("SIMULATION","SIMULATIE"),color=muted,fontSize=11.sp)
+   }
+   Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+    Text(tr("LAP","RONDE")+" "+current.lap+" / "+total,fontWeight=FontWeight.Bold,fontSize=24.sp,modifier=Modifier.weight(1f))
+    Text(if(current.rain)tr("WET","NAT")else tr("DRY","DROOG"),color=if(current.rain)Color(0xFF65B9FF)else muted)
+   }
+   val flag=if(index==total)tr("FINISH","FINISH")else if(index==0)tr("GRID","STARTGRID")else if(current.sc>0)"SAFETY CAR" else "GREEN FLAG"
+   val flagColor=if(current.sc>0 && index<total)Color(0xFFFFC447)else if(index==total||index==0)Color.White else Color(0xFF55D98B)
+   Text(flag,color=flagColor,fontWeight=FontWeight.Bold)
+   LinearProgressIndicator(progress={progress},modifier=Modifier.fillMaxWidth().height(4.dp),color=accent,trackColor=Color(0xFF343B49))
+   Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically){
+    Button(onClick={running=!running},enabled=index<total,colors=ButtonDefaults.buttonColors(containerColor=accent,contentColor=Color.White),modifier=Modifier.weight(1f),contentPadding=PaddingValues(6.dp)){Text(if(running)tr("Pause","Pauze")else tr("Play","Start"))}
+    OutlinedButton(onClick={running=false;index++},enabled=index<total,modifier=Modifier.weight(1f),contentPadding=PaddingValues(6.dp)){Text(tr("Next lap","Volgende"))}
+    TextButton(onClick={setup=!setup},contentPadding=PaddingValues(4.dp)){Text(tr("Setup","Instellen"),color=Color.White)}
+   }
   }
  }
- Text(tr("Tyre / age in laps • M medium, H hard, I intermediate","Band / leeftijd in ronden • M medium, H hard, I intermediate"))
- Text(tr("Commentary cue: describe the key change and its consequences.","Commentaartip: beschrijf de belangrijkste verandering en gevolgen."))
- TextButton(onClick={profiles=!profiles}){Text(tr("Driver simulation ratings","Simulatieratings coureurs"))}
- if(profiles)grid.forEach{d->Text(d.name+" • "+tr("Pace","Tempo")+" "+d.pace+" • "+tr("Consistency","Consistentie")+" "+d.consistency+" • Wet "+d.wet+" • Car "+d.car)}
+ if(setup) {
+  Card(Modifier.fillMaxWidth()){Column(Modifier.padding(10.dp)){
+   Text("Seed: "+seed)
+   Text(tr("Fictional 2025-inspired roster; estimated ratings.","Fictieve op 2025 geïnspireerde grid; geschatte ratings."))
+   Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+    OutlinedButton(onClick={running=false;index=0}){Text(tr("Replay","Herhaal"))}
+    Button(onClick={running=false;index=0;seed=kotlin.random.Random.nextInt(1,Int.MAX_VALUE)}){Text(tr("New race","Nieuwe race"))}
+   }
+   Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
+    FilterChip(selected=total==12,onClick={running=false;index=0;total=12},label={Text("12 laps")})
+    FilterChip(selected=total==25,onClick={running=false;index=0;total=25},label={Text("25 laps")})
+    FilterChip(selected=storm,onClick={running=false;index=0;storm=!storm},label={Text(tr("Rain test","Regentest"))})
+   }
+   FilterChip(selected=fast,onClick={fast=!fast},label={Text(if(fast)"2s/lap" else "12s/lap")})
+   TextButton(onClick={profiles=!profiles}){Text(tr("Driver simulation ratings","Simulatieratings coureurs"))}
+   if(profiles)grid.forEach{d->Text(d.name+" • Pace "+d.pace+" • Consistency "+d.consistency+" • Wet "+d.wet+" • Car "+d.car)}
+  }}
+ }
+ BoxWithConstraints(Modifier.fillMaxWidth()) {
+  val wide=maxWidth>=650.dp
+  val tower:@Composable ()->Unit={
+   Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=panel,contentColor=Color.White)){
+    Column(Modifier.padding(8.dp)){
+     Text(tr("TIMING TOWER","TIJDWAARNEMING"),color=muted,fontSize=12.sp,fontWeight=FontWeight.Bold)
+     Row(Modifier.fillMaxWidth().padding(vertical=6.dp)){
+      Text("POS",Modifier.weight(0.65f),fontSize=10.sp,color=muted)
+      Text(tr("DRIVER","COUREUR"),Modifier.weight(1.7f),fontSize=10.sp,color=muted)
+      Text("GAP",Modifier.weight(0.9f),fontSize=10.sp,color=muted)
+      Text(tr("TYRE","BAND"),Modifier.weight(0.65f),fontSize=10.sp,color=muted)
+     }
+     current.entries.forEachIndexed { pos,e ->
+      key(e.id){
+       val delta=previous.indexOfFirst{it.id==e.id}-pos
+       val tyreColor=when(e.tyre){"M"->Color(0xFFFFD54F);"H"->Color.White;"I"->Color(0xFF55D98B);else->Color(0xFFFF4055)}
+       Row(Modifier.fillMaxWidth().background(if(pos%2==0)Color(0xFF202630)else panel).padding(vertical=5.dp,horizontal=3.dp),verticalAlignment=Alignment.CenterVertically){
+        Text(if(e.retired)"OUT" else (pos+1).toString(),Modifier.weight(0.38f),fontSize=12.sp,fontWeight=FontWeight.Bold)
+        Text(if(e.retired||delta==0)"·" else if(delta>0)"▲" else "▼",Modifier.weight(0.27f),fontSize=10.sp,color=if(delta>0)Color(0xFF55D98B)else if(delta<0)accent else muted)
+        Text(grid[e.id].name.substringAfterLast(" "),Modifier.weight(1.7f),fontSize=13.sp,maxLines=1,fontWeight=if(pos==0)FontWeight.Bold else FontWeight.Normal)
+        Text(if(e.retired)"DNF" else if(pos==0)"LEAD" else "+%.1f".format(e.time-leader),Modifier.weight(0.9f),fontSize=12.sp)
+        Row(Modifier.weight(0.65f),verticalAlignment=Alignment.CenterVertically){
+         Box(Modifier.size(20.dp).background(tyreColor,RoundedCornerShape(50)),contentAlignment=Alignment.Center){Text(e.tyre,color=Color.Black,fontSize=11.sp,fontWeight=FontWeight.Bold)}
+         Text(" "+e.age,fontSize=10.sp,color=muted)
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+  val feed:@Composable ()->Unit={
+   Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=panel,contentColor=Color.White)){
+    Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+     Text(tr("RACE CONTROL / LIVE FEED","WEDSTRIJDLEIDING / LIVEFEED"),color=accent,fontWeight=FontWeight.Bold,fontSize=12.sp)
+     current.events.forEach{Text(if(dutch)it.second else it.first,fontSize=13.sp)}
+     val history=frames.take(index).asReversed().flatMap{lap->lap.events.map{lap.lap to it}}.filter{it.second.first!="Race continues; watch the gaps"}
+     history.take(if(feedExpanded)30 else 3).forEach{(lap,event)->Text("L"+lap+"  "+if(dutch)event.second else event.first,color=muted,fontSize=11.sp)}
+     if(history.size>3)TextButton(onClick={feedExpanded=!feedExpanded}){Text(if(feedExpanded)tr("Less","Minder")else tr("Event history","Gebeurtenissen"))}
+     HorizontalDivider(color=Color(0xFF343B49))
+     Text(tr("COMMENTARY CUE","COMMENTAARTIP"),color=muted,fontSize=11.sp)
+     Text(tr("Describe the key change and its consequences.","Beschrijf de belangrijkste verandering en gevolgen."),fontSize=13.sp)
+    }
+   }
+  }
+  if(wide)Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){Column(Modifier.weight(1f)){tower()};Column(Modifier.weight(1f)){feed()}}
+  else Column(verticalArrangement=Arrangement.spacedBy(8.dp)){feed();tower()}
+ }
 }
