@@ -55,6 +55,9 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
  var revision by remember { mutableStateOf(0) }
  val tiers=listOf("Rookie","Pro","Expert")
  var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(initialTab) }
+ var bassDb by remember { mutableStateOf(prefs.getFloat("pulse_bass",0f).coerceIn(-6f,6f)) }
+ var presenceDb by remember { mutableStateOf(prefs.getFloat("pulse_presence",0f).coerceIn(-6f,6f)) }
+ var airDb by remember { mutableStateOf(prefs.getFloat("pulse_air",0f).coerceIn(-6f,6f)) }
  var gainDb by remember { mutableStateOf(prefs.getFloat("pulse_gain",0f).coerceIn(-12f,12f)) }
  var gateDb by remember { mutableStateOf(prefs.getFloat("pulse_gate",-55f).coerceIn(-60f,-25f)) }
  var gateOn by remember { mutableStateOf(prefs.getBoolean("pulse_gate_on",false)) }
@@ -129,7 +132,7 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
   val file=File(folder,UUID.randomUUID().toString()+".tmp")
   var candidate:PulseCapture?=null
   try {
-   val active=PulseCapture(context,file,quality,source,usePcm,PulseEffects(gainDb,gateOn,gateDb,compressorOn,limiterOn))
+   val active=PulseCapture(context,file,quality,source,usePcm,PulseEffects(gainDb,gateOn,gateDb,compressorOn,limiterOn,bassDb,presenceDb,airDb))
    candidate=active
    active.start()
    pending=file; recorder=active; started=SystemClock.elapsedRealtime(); seconds=0; status="";paused=false;pausedMillis=0;peaks=emptyList();peakHold=0f;hotSamples=0;markerCount=0;telemetryFile=File(folder,file.nameWithoutExtension+".jsonl.tmp");lastFrame?.let{logFrame(it)}
@@ -227,6 +230,25 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
     Row(verticalAlignment=Alignment.CenterVertically){Text(if(usePcm)"Pulse PCM / WAV" else "Classic AAC",modifier=Modifier.weight(1f));Switch(checked=usePcm,onCheckedChange={usePcm=it;prefs.edit().putBoolean("pulse_pcm",it).apply()},enabled=recorder==null && countdown==0)}
     if(usePcm){
      val editable=recorder==null && countdown==0
+     Text(tr("Broadcast Voice Lab","Stemstudio"),color=Color(0xFFD8B4FE),style=MaterialTheme.typography.titleMedium)
+     val profiles=listOf("Natural","Broadcast Pro","Race Hype","Podcast")
+     val settings=listOf(listOf(0f,0f,0f,0f),listOf(-2f,3f,1f,2f),listOf(1f,4f,2f,3f),listOf(3f,1f,-2f,1f))
+     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+      profiles.forEachIndexed{index,name->
+       val v=settings[index]
+       val selectedProfile=bassDb==v[0] && presenceDb==v[1] && airDb==v[2] && gainDb==v[3] && gateOn==(index!=0) && compressorOn==(index!=0) && limiterOn
+       FilterChip(selected=selectedProfile,enabled=editable,onClick={
+        bassDb=v[0];presenceDb=v[1];airDb=v[2];gainDb=v[3];gateOn=index!=0;gateDb=-55f;compressorOn=index!=0;limiterOn=true
+        prefs.edit().putFloat("pulse_bass",bassDb).putFloat("pulse_presence",presenceDb).putFloat("pulse_air",airDb).putFloat("pulse_gain",gainDb).putBoolean("pulse_gate_on",gateOn).putFloat("pulse_gate",gateDb).putBoolean("pulse_comp_on",compressorOn).putBoolean("pulse_limit_on",limiterOn).apply()
+       },label={Text(name)})
+      }
+     }
+     Text(tr("Bass / warmth","Bas / warmte")+"  %+.1f dB".format(bassDb))
+     Slider(value=bassDb,onValueChange={bassDb=it;prefs.edit().putFloat("pulse_bass",it).apply()},valueRange=-6f..6f,enabled=editable)
+     Text(tr("Presence / clarity","Presentie / helderheid")+"  %+.1f dB".format(presenceDb))
+     Slider(value=presenceDb,onValueChange={presenceDb=it;prefs.edit().putFloat("pulse_presence",it).apply()},valueRange=-6f..6f,enabled=editable)
+     Text(tr("Air / detail","Hoog / detail")+"  %+.1f dB".format(airDb))
+     Slider(value=airDb,onValueChange={airDb=it;prefs.edit().putFloat("pulse_air",it).apply()},valueRange=-6f..6f,enabled=editable)
      Text(tr("Voice processing","Stemverwerking"),color=Color(0xFFD8B4FE),style=MaterialTheme.typography.titleMedium)
      Text(tr("Digital gain","Digitale versterking")+"  %+.1f dB".format(gainDb))
      Slider(value=gainDb,onValueChange={gainDb=it;prefs.edit().putFloat("pulse_gain",it).apply()},valueRange=-12f..12f,enabled=editable)
@@ -452,7 +474,7 @@ private class PulseCapture(private val context:android.content.Context,private v
  fun release(){running=false;runCatching{input?.stop()};runCatching{worker?.join(2000)};runCatching{input?.release()};runCatching{legacy?.release()}}
 }
 
-private data class PulseEffects(val gainDb:Float,val gate:Boolean,val gateDb:Float,val compressor:Boolean,val limiter:Boolean)
+private data class PulseEffects(val gainDb:Float,val gate:Boolean,val gateDb:Float,val compressor:Boolean,val limiter:Boolean,val bassDb:Float,val presenceDb:Float,val airDb:Float)
 
 /** Stateful mono PCM processing. No allocations in the per-sample path. */
 private class PulseProcessor(private val rate:Int,private val config:PulseEffects){
@@ -466,11 +488,21 @@ private class PulseProcessor(private val rate:Int,private val config:PulseEffect
  private val release=coefficient(100.0)
  private val gateAttack=coefficient(3.0)
  private val gateRelease=coefficient(150.0)
+ private val bassGain=linear(config.bassDb)
+ private val presenceGain=linear(config.presenceDb)
+ private val airGain=linear(config.airDb)
+ private val bassAlpha=(1-kotlin.math.exp(-2*kotlin.math.PI*250/rate)).toFloat()
+ private val presenceAlpha=(1-kotlin.math.exp(-2*kotlin.math.PI*3500/rate)).toFloat()
+ private var bassState=0f
+ private var presenceState=0f
  private var envelope=0f
  private var gateGain=if(config.gate)0f else 1f
  private var compGain=1f
  fun process(sample:Short):Int{
-  var x=sample/32768f*gain
+  val raw=sample/32768f
+  bassState+=bassAlpha*(raw-bassState)
+  presenceState+=presenceAlpha*(raw-presenceState)
+  var x=(bassState*bassGain+(presenceState-bassState)*presenceGain+(raw-presenceState)*airGain)*gain
   val level=kotlin.math.abs(x)
   val ec=if(level>envelope)attack else release
   envelope=ec*envelope+(1-ec)*level
