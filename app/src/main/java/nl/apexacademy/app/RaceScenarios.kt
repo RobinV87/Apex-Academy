@@ -345,7 +345,13 @@ private fun LiveCircuit(current:SimLap,next:SimLap,phase:Float){
 }
 
 private enum class RaceTyre(val grip:Double,val wearRate:Double,val label:String){
- SOFT(1.06,0.00065,"S"),MEDIUM(1.0,0.00040,"M"),HARD(.96,0.00024,"H")
+ SOFT(1.06,0.00065,"S"),MEDIUM(1.0,0.00040,"M"),HARD(.96,0.00024,"H"),INTERMEDIATE(.91,.00038,"I"),WET(.84,.00032,"W");
+ fun surface(w:Double):Double=when(this){
+  SOFT,MEDIUM,HARD->grip*(1-.78*w)
+  INTERMEDIATE->grip*(1-.65*kotlin.math.abs(w-.43))
+  WET->grip*(1-.65*kotlin.math.abs(w-.85))
+ }
+ fun degradation(w:Double)=wearRate*(if(this==INTERMEDIATE || this==WET)1+3*(1-w) else 1.0)
 }
 private data class Agent(val id:Int,val distance:Double,val speed:Double,val lane:Double,val target:Double,val action:String,val wear:Double=0.0,val tyre:RaceTyre=RaceTyre.MEDIUM,val stops:Int=0,val pitRemaining:Double=0.0,val pitLap:Int=-1,val damage:Double=0.0,val recovery:Double=0.0,val retired:Boolean=false,val overload:Double=0.0)
 private fun physicsTrack(w:Float,h:Float):Path {
@@ -383,7 +389,7 @@ private class TrackGeometry(val length:Double) {
  }
 }
 
-private class RaceEngine(seed:Int,private val training:Int=0,private val totalLaps:Int=3) {
+private class RaceEngine(seed:Int,private val training:Int=0,private val totalLaps:Int=3,private val weatherMode:Int=0) {
  val length=3200.0
  private val geometry=TrackGeometry(length)
  private val random=kotlin.random.Random(seed)
@@ -391,6 +397,40 @@ private class RaceEngine(seed:Int,private val training:Int=0,private val totalLa
  init { cars=cars.map{it.copy(tyre=RaceTyre.values()[random.nextInt(3)])}; if(training==1) cars=cars.mapIndexed{i,a->a.copy(distance=length*.45-i*10.0,speed=42.0,lane=if(i==1)3.0 else -3.0,target=if(i==1)3.0 else -3.0)}; if(training==2) cars=cars.mapIndexed{i,a->a.copy(distance=length*.85-i*12.0,speed=48.0)} }
  var time=0.0
  var assistance=0
+ var rain=0.0
+ val wetness=DoubleArray(3)
+ private var weatherBand=0
+ private val rainStart=45.0+(seed.toLong().let{kotlin.math.abs(it)}%55)
+ private fun water(d:Double)=wetness[(wrap(d)/length*3).toInt().coerceIn(0,2)]
+ private fun updateWeather(dt:Double){
+  rain=when(weatherMode){1->if(time in rainStart..(rainStart+180)) .65+.25*kotlin.math.sin(time/40) else 0.0;2->.9;else->0.0}
+  for(i in wetness.indices){
+   val target=(rain*(.85+i*.075)).coerceIn(0.0,1.0)
+   wetness[i]=(wetness[i]+(target-wetness[i])*dt/(if(target>wetness[i])35 else 100)).coerceIn(0.0,1.0)
+  }
+  val mean=wetness.average()
+  val band=when{mean>=.65->3;mean>=.35->2;mean>=.12->1;else->0}
+  if(band!=weatherBand){
+   weatherBand=band
+   val en=listOf("Dry","Damp","Wet","Very wet")[band]
+   val nl=listOf("Droog","Vochtig","Nat","Zeer nat")[band]
+   offer("weather"+band+"-"+time.toInt(),"TRACK CONDITIONS","BAANCONDITIES","Track is now "+en.lowercase()+".","Baan is nu "+nl.lowercase()+".","Watch tyre choices and braking.","Let op bandenkeuze en remmen.",95)
+  }
+ }
+ private fun preferredTyre(a:Agent):RaceTyre {
+  val w=wetness.average()
+  val bias=(grid[a.id].consistency-85)*.004
+  return when {
+   w>=.67+bias->RaceTyre.WET
+   w>=.23+bias->RaceTyre.INTERMEDIATE
+   w<.12+bias->if(totalLaps-a.distance/length>8)RaceTyre.HARD else RaceTyre.MEDIUM
+   else->a.tyre
+  }
+ }
+ private fun weatherMismatch(a:Agent):Boolean {
+  val next=preferredTyre(a)
+  return next!=a.tyre && (next.ordinal>=3 || a.tyre.ordinal>=3) && next.surface(wetness.average())-a.tyre.surface(wetness.average())>.10
+ }
  var yellowUntil=0.0
  val incidentLog=mutableListOf<String>()
  private fun incident(a:Agent,reason:String,nl:String,severity:Double):Agent {
@@ -486,6 +526,7 @@ private class RaceEngine(seed:Int,private val training:Int=0,private val totalLa
  }
  fun tick(dt:Double) {
   time+=dt
+  updateWeather(dt)
   val old=cars
   val proposed=old.map { a ->
    val d=grid[a.id]
@@ -494,12 +535,13 @@ private class RaceEngine(seed:Int,private val training:Int=0,private val totalLa
    if(a.pitRemaining>0) return@map a.copy(pitRemaining=(a.pitRemaining-dt).coerceAtLeast(0.0),speed=0.0,action="PIT")
    val ahead=old.filter{it.id!=a.id && it.pitRemaining<=0 && kotlin.math.abs(it.lane-a.lane)<2.4 && gap(a,it)>0.01}.minByOrNull{gap(a,it)}
    val g=ahead?.let{gap(a,it)}?:length
-   val grip=a.tyre.grip*(1.0-a.wear*.35)
+   val moisture=water(a.distance)
+   val grip=a.tyre.surface(moisture)*(1.0-a.wear*.35)
    val base=limit(a.distance,a.lane,grip)*(0.88+(d.pace+d.car-170)*.004)*(1-a.damage*.45)
    var desired=base
    for(k in 1..8){
     val look=k*20.0
-    val corner=limit(a.distance+look,a.lane,grip)
+    val corner=limit(a.distance+look,a.lane,a.tyre.surface(water(a.distance+look))*(1-a.wear*.35))
     desired=minOf(desired,kotlin.math.sqrt(corner*corner+2*10.0*grip*look*geometry.scale(a.distance+look/2,a.lane)))
    }
    if(ahead!=null && g in 9.0..45.0){
@@ -525,11 +567,12 @@ private class RaceEngine(seed:Int,private val training:Int=0,private val totalLa
     desired=minOf(desired,maxOf(0.0,ahead.speed+(g-7.0)*.7));if(action!="ATTACK")action="FOLLOW"
    }
    if(time<yellowUntil){desired=minOf(desired,35.0);target=a.lane;action="YELLOW"}
-   val speed=(a.speed+(desired-a.speed).coerceIn(-12*dt,(5.5+(d.car-85)*.12)*dt)).coerceAtLeast(0.0)
+   val speed=(a.speed+(desired-a.speed).coerceIn(-12*grip.coerceIn(.25,1.0)*dt,(5.5+(d.car-85)*.12)*dt)).coerceAtLeast(0.0)
    val ratio=speed/limit(a.distance,a.lane,grip).coerceAtLeast(1.0)
-   val overload=if(kotlin.math.abs(geometry.bend(a.distance))>.001 && ratio>1.18) a.overload+dt else (a.overload-dt*2).coerceAtLeast(0.0)
-   if(time>5 && overload>0.45+(d.consistency-80).coerceAtLeast(0)*.025){return@map incident(a,"lost control after sustained cornering overload","controle verloren door te hoge bochtsnelheid",((ratio-1)*.65).coerceIn(.08,.85))}
-   a.copy(overload=overload,distance=advance(a,speed,lane,dt),speed=speed,lane=lane,target=target,action=action,wear=(a.wear+dt*(a.tyre.wearRate+speed*.000003)).coerceAtMost(1.0))
+   val aquaplane=moisture>.65 && a.tyre.ordinal<3 && speed>55
+   val overload=if(aquaplane || (kotlin.math.abs(geometry.bend(a.distance))>.001 && ratio>1.18)) a.overload+dt else (a.overload-dt*2).coerceAtLeast(0.0)
+   if(time>5 && overload>0.45+(d.consistency-80).coerceAtLeast(0)*.025){return@map incident(a,if(aquaplane)"lost control on slicks in standing water" else "lost control after sustained cornering overload",if(aquaplane)"controle verloren op slicks in stilstaand water" else "controle verloren door te hoge bochtsnelheid",((ratio-1)*.65).coerceIn(.08,.85))}
+   a.copy(overload=overload,distance=advance(a,speed,lane,dt),speed=speed,lane=lane,target=target,action=action,wear=(a.wear+dt*(a.tyre.degradation(moisture)+speed*.000003)).coerceAtMost(1.0))
   }
   // Reject moves into occupied space, including simultaneous lane changes.
   val accepted=mutableListOf<Agent>()
@@ -557,10 +600,10 @@ private class RaceEngine(seed:Int,private val training:Int=0,private val totalLa
    val crossed=lap>kotlin.math.floor(prior.distance/length).toInt()
    if(p.retired || p.recovery>0)p
    else if(prior.pitRemaining>0 && p.pitRemaining<=0){
-    val next=if(p.tyre==RaceTyre.HARD)RaceTyre.MEDIUM else if(totalLaps-lap>8)RaceTyre.HARD else RaceTyre.MEDIUM
+    val next=if(wetness.average()>=.12 || p.tyre.ordinal>=3)preferredTyre(p) else if(p.tyre==RaceTyre.HARD)RaceTyre.MEDIUM else if(totalLaps-lap>8)RaceTyre.HARD else RaceTyre.MEDIUM
     offer("exit"+p.id+"-"+p.stops,"PIT EXIT","PIT UIT",grid[p.id].name+" rejoins on fresh "+next.name.lowercase()+" tyres.",grid[p.id].name+" keert terug op nieuwe "+next.label+"-banden.","Watch the gap after the stop.","Let op het verschil na de stop.",75)
     p.copy(tyre=next,wear=0.0,damage=0.0,action="RACE")
-   }else if(training==0 && crossed && lap>=1 && lap<totalLaps-1 && p.stops<3 && (p.damage>.2 || p.wear>=.55 || (p.stops==0 && lap>=totalLaps/2 && totalLaps>=6))){
+   }else if(training==0 && crossed && lap>=1 && lap<totalLaps && p.stops<5 && (weatherMismatch(p) || p.damage>.2 || p.wear>=.55 || (p.stops==0 && lap>=totalLaps/2 && totalLaps>=6))){
     val delay=18.0+random.nextDouble(2.0,4.0)
     offer("pit"+p.id+"-"+lap,"PIT STOP","PITSTOP",grid[p.id].name+" pits after "+lap+" laps on "+p.tyre.name.lowercase()+" tyres.",grid[p.id].name+" maakt een pitstop na "+lap+" ronden op "+p.tyre.label+"-banden.","Follow the positions lost during the stop.","Volg het positieverlies tijdens de stop.",85)
     p.copy(pitRemaining=delay,stops=p.stops+1,pitLap=lap,speed=0.0,action="PIT")
@@ -597,8 +640,9 @@ private fun PhysicsRace(dutch:Boolean,mode:Int=0){
  var reset by remember{mutableStateOf(0)}
  var laps by rememberSaveable{mutableStateOf(3)}
  var training by rememberSaveable{mutableStateOf(1)}
+ var weather by rememberSaveable{mutableStateOf(0)}
  val total=if(mode==2)1 else laps
- val engine=remember(seed,reset,mode,training,laps){RaceEngine(seed,if(mode==2)training else 0,total)}
+ val engine=remember(seed,reset,mode,training,laps,weather){RaceEngine(seed,if(mode==2)training else 0,total,if(mode==1)weather else 0)}
  var running by remember{mutableStateOf(false)}
  var fast by remember{mutableStateOf(false)}
  var revision by remember{mutableStateOf(0)}
@@ -624,6 +668,10 @@ private fun PhysicsRace(dutch:Boolean,mode:Int=0){
  if(mode==1) Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
   listOf(3,12,25).forEach{n->FilterChip(selected=laps==n,onClick={running=false;laps=n},label={Text("$n L")})}
  }
+ if(mode==1) Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
+  listOf(tr("Dry","Droog"),tr("Changing","Wisselend"),tr("Rain","Regen")).forEachIndexed{i,label->FilterChip(selected=weather==i,onClick={running=false;weather=i},label={Text(label)})}
+ }
+ Text(tr("Rain ","Regen ")+(engine.rain*100).toInt()+"% • "+tr("Track water ","Baanwater ")+engine.wetness.joinToString(" / "){(it*100).toInt().toString()+"%"},fontSize=12.sp)
  if(mode==2){
   Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
    FilterChip(selected=training==1,onClick={running=false;training=1},label={Text(tr("Close battle","Duel"))})
@@ -644,7 +692,7 @@ private fun PhysicsRace(dutch:Boolean,mode:Int=0){
     val side=minOf(w,h)
     val track=physicsTrack(side,side).apply{translate(Offset((w-side)/2,(h-side)/2))}
     drawPath(track,Color(0xFF080B10),style=Stroke(39.dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round))
-    drawPath(track,Color(0xFF657181),style=Stroke(35.dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round))
+    drawPath(track,if(engine.wetness.average()>.35)Color(0xFF435B70)else Color(0xFF657181),style=Stroke(35.dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round))
     val m=PathMeasure();m.setPath(track,true)
     cars.asReversed().forEach{a->
      if(a.retired)return@forEach
@@ -691,10 +739,10 @@ private fun PhysicsRace(dutch:Boolean,mode:Int=0){
    Spacer(Modifier.width(6.dp))
    Text(grid[a.id].name.substringAfterLast(" "),Modifier.weight(1.6f),color=Color.White,fontSize=13.sp)
    Text((a.speed*3.6).toInt().toString()+" km/h",Modifier.weight(1f),color=Color.White,fontSize=11.sp)
-   Box(Modifier.size(19.dp).background(when(a.tyre){RaceTyre.SOFT->Color(0xFFFF4055);RaceTyre.MEDIUM->Color(0xFFFFD84D);RaceTyre.HARD->Color.White},androidx.compose.foundation.shape.CircleShape),contentAlignment=Alignment.Center){Text(a.tyre.label,color=Color.Black,fontSize=10.sp,fontWeight=FontWeight.Bold)}
+   Box(Modifier.size(19.dp).background(when(a.tyre){RaceTyre.SOFT->Color(0xFFFF4055);RaceTyre.MEDIUM->Color(0xFFFFD84D);RaceTyre.HARD->Color.White;RaceTyre.INTERMEDIATE->Color(0xFF55D98B);RaceTyre.WET->Color(0xFF65B9FF)},androidx.compose.foundation.shape.CircleShape),contentAlignment=Alignment.Center){Text(a.tyre.label,color=Color.Black,fontSize=10.sp,fontWeight=FontWeight.Bold)}
    Text(if(a.retired)"DNF" else if(a.recovery>0)"INCIDENT" else if(a.pitRemaining>0)"PIT "+a.pitRemaining.toInt()+"s" else if(a.damage>0)"DMG "+(a.damage*100).toInt()+"%" else (a.wear*100).toInt().toString()+"% / "+a.stops,Modifier.weight(1.1f),color=if(a.action=="ATTACK")Color(0xFF55D98B)else Color(0xFFABB5C4),fontSize=9.sp)
   }
  }
  if(engine.incidentLog.isNotEmpty()) { Text(tr("INCIDENT LOG","INCIDENTLOG"),fontWeight=FontWeight.Bold);engine.incidentLog.takeLast(4).forEach{Text(it,fontSize=11.sp)} }
- Text(tr("S/M/H = tyre compound • wear % / stops. Pit stops use a simplified time-loss model.","S/M/H = bandentype • slijtage % / stops. Pitstops gebruiken een vereenvoudigd tijdverliesmodel."),fontSize=11.sp)
+ Text(tr("S/M/H/I/W = tyre compound • wear % / stops. Pit stops use a simplified time-loss model.","S/M/H = bandentype • slijtage % / stops. Pitstops gebruiken een vereenvoudigd tijdverliesmodel."),fontSize=11.sp)
 }
