@@ -47,7 +47,7 @@ class MainActivity : ComponentActivity() {
    var completed by remember { mutableStateOf(prefs.getStringSet("knowledge_completed", emptySet())?.toSet() ?: emptySet()) }
    var page by rememberSaveable { mutableStateOf(0) }
    fun tr(en: String, nl: String) = if (dutch) nl else en
-   val labels = listOf(tr("Dashboard","Dashboard"),tr("Commentary Booth","Commentaarstudio"),tr("Race Knowledge","Racekennis"),tr("Strategy Lab","Strategielab"),tr("Media Centre","Mediacentrum"),tr("Settings","Instellingen"),tr("Race Scenarios","Racescenario’s"))
+   val labels = listOf(tr("Dashboard","Dashboard"),tr("Broadcast Studio","Uitzendstudio"),tr("Race Knowledge","Racekennis"),tr("Strategy Lab","Strategielab"),tr("Media Centre","Mediacentrum"),tr("Settings","Instellingen"))
    val scope = rememberCoroutineScope()
    var update by remember { mutableStateOf<AcademyUpdate?>(null) }
    var status by remember { mutableStateOf("") }
@@ -107,7 +107,7 @@ class MainActivity : ComponentActivity() {
            Text(tr("Race Knowledge Academy","Academie voor racekennis"), style=MaterialTheme.typography.headlineSmall)
            Text(tr("Master flags, racing terms and race procedures.","Leer vlaggen, racetermen en raceprocedures."))
            Button(onClick={page=2}) { Text(tr("View training","Bekijk training")) }
-           OutlinedButton(onClick={page=6}) { Text(tr("Race Scenarios","Racescenario’s")) }
+           OutlinedButton(onClick={page=1}) { Text(tr("Broadcast Studio","Uitzendstudio")) }
           }
          }
          Text(tr("Training centre","Trainingscentrum"), style=MaterialTheme.typography.titleLarge)
@@ -143,7 +143,7 @@ class MainActivity : ComponentActivity() {
           prefs.edit().putStringSet("knowledge_completed", completed).apply()
          }
         } else if(page==6) {
-         RaceScenarios(dutch)
+         CommentaryBooth(dutch,initialTab=4)
         } else if(page==5) {
          Text(labels[5], style=MaterialTheme.typography.headlineMedium)
          Text("Version " + packageManager.getPackageInfo(packageName, 0).versionName)
