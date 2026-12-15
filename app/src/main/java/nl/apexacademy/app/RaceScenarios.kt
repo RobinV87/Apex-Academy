@@ -3,6 +3,9 @@ package nl.apexacademy.app
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -337,13 +340,15 @@ private fun LiveCircuit(current:SimLap,next:SimLap,phase:Float){
  }
 }
 
-private data class Agent(val id:Int,val distance:Double,val speed:Double,val lane:Double,val target:Double,val action:String)
+private data class Agent(val id:Int,val distance:Double,val speed:Double,val lane:Double,val target:Double,val action:String,val wear:Double=0.0)
 private class RaceEngine(seed:Int) {
  val length=3200.0
  private val random=kotlin.random.Random(seed)
  var cars=grid.indices.shuffled(random).mapIndexed { i,id -> Agent(id,-i/2*9.0,0.0,if(i%2==0)-3.0 else 3.0,if(i%2==0)-3.0 else 3.0,"GRID") }
  var time=0.0
  val events=mutableListOf<String>()
+ private val lastAlert=mutableMapOf<String,Double>()
+ private fun alert(key:String,message:String){if(time-(lastAlert[key]?:-100.0)>8){events.add(message);lastAlert[key]=time}}
  private fun wrap(d:Double)=((d%length)+length)%length
  private fun gap(a:Agent,b:Agent)=wrap(b.distance-a.distance)
  private fun limit(d:Double):Double {
@@ -357,13 +362,29 @@ private class RaceEngine(seed:Int) {
    val d=grid[a.id]
    val ahead=old.filter{it.id!=a.id && kotlin.math.abs(it.lane-a.lane)<2.4 && gap(a,it)>0.01}.minByOrNull{gap(a,it)}
    val g=ahead?.let{gap(a,it)}?:length
-   val base=limit(a.distance)*(0.88+(d.pace+d.car-170)*.004)
-   val braking=limit(a.distance+a.speed*1.6)
-   var desired=minOf(base,braking+8)
+   val grip=1.0-a.wear*.22
+   val base=limit(a.distance)*(0.88+(d.pace+d.car-170)*.004)*grip
+   var desired=base
+   for(k in 1..8){
+    val look=k*20.0
+    val corner=limit(a.distance+look)*grip
+    desired=minOf(desired,kotlin.math.sqrt(corner*corner+2*10.0*grip*look))
+   }
+   if(ahead!=null && g in 9.0..45.0){
+    desired*=if(limit(a.distance)>65)1.035 else .96
+   }
    var target=a.target
-   var action="RACE"
-   if(ahead!=null && g<maxOf(14.0,a.speed*.85) && desired>ahead.speed+0.4) {
-    val alternate=if(a.lane<0)3.0 else -3.0
+   var action=if(ahead!=null && g in 9.0..45.0 && limit(a.distance)>65)"SLIPSTREAM" else "RACE"
+   val aggression=(100-d.consistency)*.025+.75
+   val behind=old.filter{it.id!=a.id && gap(it,a) in 7.0..22.0 && it.speed>a.speed+1.5}.minByOrNull{gap(it,a)}
+   if(behind!=null && limit(a.distance)<65 && kotlin.math.abs(behind.lane-a.lane)>2.4 && gap(behind,a)>14){
+    val defend=behind.lane.coerceIn(-3.8,3.8)
+    if(old.none{b->b.id!=a.id && kotlin.math.abs(b.lane-defend)<2.5 && minOf(gap(a,b),gap(b,a))<15}){
+     target=defend;action="DEFEND"
+    }
+   }
+   if(ahead!=null && g<maxOf(14.0,a.speed*aggression) && desired>ahead.speed+0.4) {
+    val alternate=if(a.lane<0)3.8 else -3.8
     val clear=old.none{b->b.id!=a.id && kotlin.math.abs(b.lane-alternate)<2.5 && (gap(a,b)<18 || gap(b,a)<12)}
     if(clear){target=alternate;action="ATTACK"}else{action="FOLLOW"}
    }
@@ -372,7 +393,7 @@ private class RaceEngine(seed:Int) {
     desired=minOf(desired,maxOf(0.0,ahead.speed+(g-7.0)*.7));if(action!="ATTACK")action="FOLLOW"
    }
    val speed=(a.speed+(desired-a.speed).coerceIn(-12*dt,(5.5+(d.car-85)*.12)*dt)).coerceAtLeast(0.0)
-   a.copy(distance=a.distance+speed*dt,speed=speed,lane=lane,target=target,action=action)
+   a.copy(distance=a.distance+speed*dt,speed=speed,lane=lane,target=target,action=action,wear=(a.wear+dt*(.00035+speed*.000003)).coerceAtMost(1.0))
   }
   // Reject moves into occupied space, including simultaneous lane changes.
   val accepted=mutableListOf<Agent>()
@@ -381,14 +402,23 @@ private class RaceEngine(seed:Int) {
    fun occupied(c:Agent)= (accepted+old.filter{b->b.id!=c.id && accepted.none{it.id==b.id}}).any{b->b.id!=c.id && kotlin.math.abs(b.lane-c.lane)<2.3 && minOf(gap(c,b),gap(b,c))<6.0}
    var candidate=p
    if(occupied(candidate))candidate=p.copy(lane=a.lane,target=a.lane)
-   if(occupied(candidate))candidate=a.copy(speed=0.0,action="BLOCKED")
+   if(occupied(candidate))candidate=a.copy(speed=(a.speed-15*dt).coerceAtLeast(0.0),action="BLOCKED")
    accepted.add(candidate)
   }
   val before=old.sortedByDescending{it.distance}
   cars=accepted.sortedByDescending{it.distance}
   cars.take(8).forEachIndexed{i,a->if(before.indexOfFirst{it.id==a.id}>i && time>1){
-   events.add(grid[a.id].name+" → P"+(i+1))
+   alert("pass"+a.id,grid[a.id].name+" → P"+(i+1))
   }}
+  cars.take(10).forEachIndexed{i,a->
+   if(i>0){
+    val b=cars[i-1]
+    val g=b.distance-a.distance
+    if(g in 0.0..22.0 && a.speed>15 && (a.action=="ATTACK"||kotlin.math.abs(a.lane-b.lane)>2.4)){
+     alert("battle"+a.id+"-"+b.id,grid[a.id].name.substringAfterLast(" ")+" / "+grid[b.id].name.substringAfterLast(" ")+" • P"+i+" battle")
+    }
+   }
+  }
   while(events.size>30)events.removeAt(0)
  }
 }
@@ -441,11 +471,18 @@ private fun PhysicsRace(dutch:Boolean){
      val dist=(((a.distance%engine.length+engine.length)%engine.length)/engine.length).toFloat()*m.length
      val pos=m.getPosition(dist);val tangent=m.getTangent(dist)
      val lateral=Offset(-tangent.y,tangent.x)*(a.lane.toFloat()*1.8.dp.toPx())
-     drawCircle(Color.Black,4.5.dp.toPx(),pos+lateral)
-     drawCircle(palette[a.id%palette.size],3.5.dp.toPx(),pos+lateral)
+     val center=pos+lateral
+     val angle=kotlin.math.atan2(tangent.y,tangent.x)*180f/kotlin.math.PI.toFloat()
+     rotate(angle,center){
+      drawRect(Color.Black,center-Offset(5.dp.toPx(),4.dp.toPx()),Size(10.dp.toPx(),8.dp.toPx()))
+      drawRect(palette[a.id%palette.size],center-Offset(6.dp.toPx(),2.dp.toPx()),Size(12.dp.toPx(),4.dp.toPx()))
+     }
+     if(a.id==leader.id || a.action=="ATTACK" || a.action=="DEFEND"){
+      drawContext.canvas.nativeCanvas.drawText(grid[a.id].name.substringAfterLast(" ").take(3).uppercase(),center.x,center.y-7.dp.toPx(),android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{color=android.graphics.Color.WHITE;textSize=10.sp.toPx();textAlign=android.graphics.Paint.Align.CENTER})
+     }
     }
    }
-   Text(tr("Independent cars • two racing lines","Onafhankelijke auto's • twee racelijnen"),fontSize=12.sp)
+   Text(tr("Independent cars • tactical racing lines","Onafhankelijke auto's • tactische racelijnen"),fontSize=12.sp)
   }
  }
  Text(tr("LIVE EVENTS","LIVE GEBEURTENISSEN"),color=Color(0xFFFF4055),fontWeight=FontWeight.Bold)
@@ -456,7 +493,7 @@ private fun PhysicsRace(dutch:Boolean){
    Text("P"+(i+1),Modifier.weight(.55f),color=Color.White,fontSize=12.sp)
    Text(grid[a.id].name.substringAfterLast(" "),Modifier.weight(1.6f),color=Color.White,fontSize=13.sp)
    Text((a.speed*3.6).toInt().toString()+" km/h",Modifier.weight(1f),color=Color.White,fontSize=11.sp)
-   Text(a.action,Modifier.weight(.9f),color=if(a.action=="ATTACK")Color(0xFF55D98B)else Color(0xFFABB5C4),fontSize=10.sp)
+   Text(a.action,Modifier.weight(1.1f),color=if(a.action=="ATTACK")Color(0xFF55D98B)else Color(0xFFABB5C4),fontSize=9.sp)
   }
  }
  Text(tr("Prototype: simplified dry-track physics, not real telemetry.","Prototype: vereenvoudigde fysica op droge baan, geen echte telemetrie."),fontSize=11.sp)
