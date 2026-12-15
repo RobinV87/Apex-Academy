@@ -1,5 +1,13 @@
 package nl.apexacademy.app
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -38,6 +46,13 @@ private data class SkillEvidence(val attempts:Int=0,val score:Int=0,val seen:Set
  fun record(id:String, correct:Boolean):SkillEvidence = SkillEvidence(attempts+1,(score + if(correct) (if(id in seen) 3 else 15) else -12).coerceIn(0,100),seen+id)
 }
 @Composable
+private fun AcademyArt(name:String, modifier:Modifier){
+ val context=androidx.compose.ui.platform.LocalContext.current
+ val id=remember(name,context){context.resources.getIdentifier(name,"drawable",context.packageName)}
+ if(id!=0) Image(painterResource(id),contentDescription=null,modifier=modifier,contentScale=ContentScale.Crop)
+ else Box(modifier.background(Color(0xFF252B35)))
+}
+@Composable
 internal fun KnowledgeAcademy(dutch:Boolean, completed:Set<String>, onComplete:(String)->Unit) {
  fun tr(en:String,nl:String)=if(dutch) nl else en
  val context=androidx.compose.ui.platform.LocalContext.current
@@ -59,16 +74,33 @@ internal fun KnowledgeAcademy(dutch:Boolean, completed:Set<String>, onComplete:(
   evidence[item.group]=next
   prefs.edit().putInt("attempts_${item.group}",next.attempts).putInt("score_${item.group}",next.score).putStringSet("seen_${item.group}",next.seen).apply()
  }
- Text(tr("Race Knowledge Academy","Academie voor racekennis"),style=MaterialTheme.typography.headlineMedium)
+ var expanded by rememberSaveable { mutableStateOf(-1) }
  if(session.isEmpty()){
-  Text(tr("Your skill profile","Jouw vaardigheidsprofiel"),style=MaterialTheme.typography.titleLarge)
-  Text(tr("Practise any topic. Your first answers help us understand what you know.","Oefen elk onderwerp. Je eerste antwoorden helpen ons begrijpen wat je weet."))
+  Box(Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(16.dp))){
+   AcademyArt("academy_hero",Modifier.fillMaxSize())
+   Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent,Color(0xEE10151D)))))
+   Text(tr("Race Knowledge Academy","Academie voor racekennis"),modifier=Modifier.align(Alignment.BottomStart).padding(16.dp),color=Color.White,style=MaterialTheme.typography.headlineSmall)
+  }
+  Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF202833)),modifier=Modifier.fillMaxWidth()){
+   Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(16.dp)){
+    val overall=groups.indices.map{evidence[it]?.score ?: 0}.average().toInt()
+    Box(Modifier.size(76.dp),contentAlignment=Alignment.Center){
+     CircularProgressIndicator(progress={overall/100f},modifier=Modifier.fillMaxSize(),color=Color(0xFFFF4057),trackColor=Color(0xFF404854))
+     Text("$overall%",color=Color.White,style=MaterialTheme.typography.titleLarge)
+    }
+    Column(Modifier.weight(1f)){
+     Text(tr("Your skill profile","Jouw vaardigheidsprofiel"),color=Color.White,style=MaterialTheme.typography.titleLarge)
+     Text(tr("Train smarter. Build your race knowledge.","Train slimmer. Bouw je racekennis op."),color=Color(0xFFCFD5DF))
+    }
+   }
+  }
   Button(onClick={
    val weakest=groups.indices.sortedBy{evidence[it]?.score ?: 0}
    val pool=weakest.flatMap{g->lessons.filter{it.group==g}.shuffled().take(2)}
    start(pool.take(5),false)
-  },modifier=Modifier.fillMaxWidth()){Text(tr("Recommended practice","Aanbevolen oefening"))}
+  },modifier=Modifier.fillMaxWidth(),colors=ButtonDefaults.buttonColors(containerColor=Color(0xFFD52B43),contentColor=Color.White)){Text(tr("Recommended practice","Aanbevolen oefening"))}
   OutlinedButton(onClick={start(lessons,false)},modifier=Modifier.fillMaxWidth()){Text(tr("Mixed challenge","Gemengde uitdaging"))}
+  Text(tr("Training topics","Trainingsthema’s"),style=MaterialTheme.typography.titleLarge)
   groups.forEachIndexed { g, group ->
    val skill=evidence[g] ?: SkillEvidence()
    val label=when {
@@ -77,14 +109,20 @@ internal fun KnowledgeAcademy(dutch:Boolean, completed:Set<String>, onComplete:(
     skill.score>=35 -> tr("Developing","In ontwikkeling")
     else -> tr("Building foundations","Basis opbouwen")
    }
-   Card(Modifier.fillMaxWidth()){
-    Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-     Text(group.get(dutch),style=MaterialTheme.typography.titleLarge)
-     Text(label)
-     LinearProgressIndicator(progress={skill.score/100f},modifier=Modifier.fillMaxWidth())
-     Text("${skill.attempts} "+tr("assessed answers","beoordeelde antwoorden"))
-     Button(onClick={start(lessons.filter{it.group==g},true)},modifier=Modifier.fillMaxWidth()){Text(tr("Learn fundamentals","Leer de basis"))}
-     OutlinedButton(onClick={start(lessons.filter{it.group==g},false)},modifier=Modifier.fillMaxWidth()){Text(tr("Test my knowledge","Test mijn kennis"))}
+   Card(onClick={expanded=if(expanded==g) -1 else g},modifier=Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=Color(0xFF202833))){
+    Row(Modifier.fillMaxWidth().heightIn(min=112.dp),verticalAlignment=Alignment.CenterVertically){
+     AcademyArt(listOf("academy_flags","academy_terminology","academy_procedures","academy_commentary")[g],Modifier.width(108.dp).height(112.dp))
+     Column(Modifier.weight(1f).padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+      Text(group.get(dutch),color=Color.White,style=MaterialTheme.typography.titleMedium)
+      Text(label,color=Color(0xFFCFD5DF),style=MaterialTheme.typography.bodySmall)
+      LinearProgressIndicator(progress={skill.score/100f},modifier=Modifier.fillMaxWidth(),color=Color(0xFFFF4057),trackColor=Color(0xFF404854))
+      Text("${skill.score}%  ·  ${skill.attempts} "+tr("answers","antwoorden"),color=Color(0xFFCFD5DF),style=MaterialTheme.typography.labelSmall)
+     }
+     Text(if(expanded==g) "⌄" else "›",color=Color(0xFFFF4057),modifier=Modifier.padding(end=12.dp),style=MaterialTheme.typography.headlineSmall)
+    }
+    if(expanded==g) Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+     Button(onClick={start(lessons.filter{it.group==g},true)},modifier=Modifier.fillMaxWidth(),colors=ButtonDefaults.buttonColors(containerColor=Color(0xFFD52B43),contentColor=Color.White)){Text(tr("Learn fundamentals","Leer de basis"))}
+     OutlinedButton(onClick={start(lessons.filter{it.group==g},false)},modifier=Modifier.fillMaxWidth()){Text(tr("Test my knowledge","Test mijn kennis"),color=Color.White)}
     }
    }
   }
