@@ -455,7 +455,7 @@ private class PulseCapture(private val context:android.content.Context,private v
 private data class PulseEffects(val gainDb:Float,val gate:Boolean,val gateDb:Float,val compressor:Boolean,val limiter:Boolean)
 
 /** Stateful mono PCM processing. No allocations in the per-sample path. */
-private class PulseProcessor(rate:Int,private val config:PulseEffects){
+private class PulseProcessor(private val rate:Int,private val config:PulseEffects){
  private fun linear(db:Float)=kotlin.math.exp(kotlin.math.ln(10.0)*db.toDouble()/20).toFloat()
  private fun coefficient(ms:Double)=kotlin.math.exp(-1.0/(rate*ms/1000)).toFloat()
  private val gain=linear(config.gainDb)
