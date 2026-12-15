@@ -387,54 +387,75 @@ private class RaceEngine(seed:Int,private val training:Int=0) {
  var cars=grid.indices.shuffled(random).mapIndexed { i,id -> Agent(id,-i/2*9.0,0.0,if(i%2==0)-3.0 else 3.0,if(i%2==0)-3.0 else 3.0,"GRID") }
  init { if(training==1) cars=cars.mapIndexed{i,a->a.copy(distance=length*.45-i*10.0,speed=42.0,lane=if(i==1)3.0 else -3.0,target=if(i==1)3.0 else -3.0)}; if(training==2) cars=cars.mapIndexed{i,a->a.copy(distance=length*.85-i*12.0,speed=48.0)} }
  var time=0.0
- data class Broadcast(val title:String,val en:String,val nl:String,val tipEn:String,val tipNl:String,val at:Double)
+ var assistance=0
+ data class Broadcast(val key:String,val title:String,val titleNl:String,val en:String,val nl:String,val tipEn:String,val tipNl:String,val at:Double,val score:Int)
  val broadcast=mutableListOf<Broadcast>()
  private val initialRanks=cars.sortedByDescending{it.distance}.mapIndexed{i,a->a.id to i+1}.toMap()
  private data class Snapshot(val time:Double,val ranks:Map<Int,Int>,val gaps:Map<Pair<Int,Int>,Double>)
  private val history=mutableListOf<Snapshot>()
- private val broadcastCooldown=mutableMapOf<String,Double>()
+ private val pending=mutableMapOf<String,Broadcast>()
+ private val reported=mutableMapOf<String,Double>()
+ private val battleState=mutableMapOf<Pair<Int,Int>,Int>()
+ private val closeSince=mutableMapOf<Pair<Int,Int>,Double>()
+ private val crossing=grid.indices.associateWith{mutableMapOf<Int,Double>()}
  private var nextSample=1.0
- private fun publish(key:String,title:String,en:String,nl:String,tipEn:String,tipNl:String){
-  if(time-(broadcastCooldown[key]?:-100.0)<20.0)return
-  broadcastCooldown[key]=time
-  broadcast.add(Broadcast(title,en,nl,tipEn,tipNl,time))
-  while(broadcast.size>12)broadcast.removeAt(0)
+ private var lastPublish=-100.0
+ private fun offer(key:String,title:String,titleNl:String,en:String,nl:String,tipEn:String,tipNl:String,score:Int){
+  if(time-(reported[key]?:-100.0)<45)return
+  pending[key]=Broadcast(key,title,titleNl,en,nl,tipEn,tipNl,time,score.coerceIn(0,100))
  }
  private fun analyse(){
   if(time<nextSample)return
   nextSample=time+1.0
   val ranks=cars.mapIndexed{i,a->a.id to i+1}.toMap()
   val gaps=mutableMapOf<Pair<Int,Int>,Double>()
+  val previous=history.lastOrNull()
+  val old20=history.minByOrNull{kotlin.math.abs(time-it.time-20)}?.takeIf{time-it.time in 18.0..22.0}
+  val old30=history.minByOrNull{kotlin.math.abs(time-it.time-30)}?.takeIf{time-it.time in 28.0..32.0}
   for(i in 1 until cars.size){
-   val a=cars[i];val b=cars[i-1]
-   if(a.speed>10 && b.speed>10 && b.distance-a.distance<length){
-    gaps[a.id to b.id]=(b.distance-a.distance)/b.speed
-   }
-  }
-  val previous=history.firstOrNull{time-it.time in 19.0..22.0}
-  val mover=cars.maxByOrNull{a->(initialRanks[a.id]?:1)-(ranks[a.id]?:1)}
-  if(mover!=null){
-   val from=initialRanks.getValue(mover.id);val to=ranks.getValue(mover.id);val gain=from-to
-   if(gain>=2 && time>5)publish("grid"+mover.id+"-"+gain,"POSITION GAIN",grid[mover.id].name+" has gained "+gain+" positions: P"+from+" to P"+to+" since the start.",grid[mover.id].name+" heeft "+gain+" plaatsen gewonnen: P"+from+" naar P"+to+".","Explain how this changes their race.","Leg uit wat dit betekent voor de race.")
-  }
-  if(previous!=null){
-   val closing=gaps.entries.mapNotNull{e->previous.gaps[e.key]?.let{old->Triple(e.key,old-e.value,e.value)}}.filter{it.second>=.5}.maxByOrNull{it.second}
-   if(closing!=null){
-    val (pair,gain,current)=closing
-    val a=grid[pair.first].name;val b=grid[pair.second].name
+   val a=cars[i];val b=cars[i-1];val pair=a.id to b.id
+   val marker=kotlin.math.floor(a.distance/50).toInt()
+   val ta=crossing.getValue(a.id)[marker];val tb=crossing.getValue(b.id)[marker]
+   if(ta!=null && tb!=null && ta>=tb)gaps[pair]=ta-tb
+   val gap=gaps[pair]?:continue
+   val bonus=if(i==1)25 else if(i<=3)15 else 0
+   val an=grid[a.id].name;val bn=grid[b.id].name
+   val since=if(gap<=1.0)closeSince.getOrPut(pair){time}else{closeSince.remove(pair);time}
+   val stage=if(kotlin.math.abs(a.distance-b.distance)<7 && kotlin.math.abs(a.lane-b.lane)>2.3)3 else if(gap<=1 && time-since>=3)2 else if(gap<=2)1 else 0
+   val prior=battleState[pair]?:0
+   if(stage>=2 && stage>prior && time>5)offer("battle"+pair+stage,if(stage==3)"SIDE BY SIDE" else "CLOSE BATTLE",if(stage==3)"ZIJ AAN ZIJ" else "DUEL",an+" challenges "+bn+" for P"+i+".",an+" daagt "+bn+" uit voor P"+i+".","Watch the next corner.","Let op de volgende bocht.",if(stage==3)70+bonus else 45+bonus)
+   battleState[pair]=stage
+   val gain=old20?.gaps?.get(pair)?.minus(gap)
+   if(gain!=null && gain>=.5){
     val amount=String.format(java.util.Locale.US,"%.1f",gain)
-    val gapNow=String.format(java.util.Locale.US,"%.1f",current)
-    publish("closing"+pair,"CLOSING GAP",a+" has gained approximately "+amount+"s on "+b+" in the last 20s. Estimated gap: "+gapNow+"s.",a+" heeft ongeveer "+amount+"s gewonnen op "+b+" in de laatste 20s. Geschat verschil: "+gapNow+"s.","Describe the pressure and possible next move.","Beschrijf de druk en mogelijke volgende actie.")
+    val now=String.format(java.util.Locale.US,"%.1f",gap)
+    offer("closing"+pair,"CLOSING GAP","GAT WORDT KLEINER",an+" gained "+amount+"s on "+bn+" in about 20s. Gap: "+now+"s.",an+" won "+amount+"s op "+bn+" in circa 20s. Verschil: "+now+"s.","Describe the pressure.","Beschrijf de druk.",(45+bonus+minOf(25,(gain*12).toInt())))
    }
   }
-  val battle=gaps.entries.filter{it.value in 0.0..0.8}.minByOrNull{ranks[it.key.first]?:99}
-  if(battle!=null && time>5){
-   val a=grid[battle.key.first].name;val b=grid[battle.key.second].name
-   val pos=ranks.getValue(battle.key.second)
-   publish("duel"+battle.key,"CLOSE BATTLE",a+" is within an estimated 0.8s of "+b+" for P"+pos+".",a+" zit op naar schatting minder dan 0,8s van "+b+" voor P"+pos+".","Watch their lines into the next corner.","Let op hun lijnen in de volgende bocht.")
+  closeSince.keys.retainAll(gaps.keys);battleState.keys.retainAll(gaps.keys)
+  for(a in cars){
+   val to=ranks.getValue(a.id);val from=initialRanks.getValue(a.id)
+   val recent=(old30?.ranks?.get(a.id)?:from)-to
+   val gain=from-to;val name=grid[a.id].name
+   if(time>5 && (gain>=5 || recent>=3)){
+    val base=if(recent>=3)to+recent else from
+    offer("gain"+a.id+"-"+to,"POSITION GAIN","PLAATSEN GEWONNEN",name+" gained "+(base-to)+" places: P"+base+" to P"+to+".",name+" won "+(base-to)+" plaatsen: P"+base+" naar P"+to+".","Explain the recovery.","Leg de opmars uit.",60+minOf(20,(base-to)*3))
+   }
+   val prior=previous?.ranks?.get(a.id)
+   if(prior!=null && prior>to && time>3 && to<=3){
+    offer("pass"+a.id+"-"+to,"POSITION CHANGE","POSITIEWISSEL",name+" moves into P"+to+".",name+" stijgt naar P"+to+".","Describe the change at the front.","Beschrijf de wissel vooraan.",if(to==1)100 else 85)
+   }
   }
   history.add(Snapshot(time,ranks,gaps))
-  while(history.isNotEmpty() && time-history.first().time>23)history.removeAt(0)
+  while(history.isNotEmpty() && time-history.first().time>32)history.removeAt(0)
+  pending.entries.removeAll{time-it.value.at>8}
+  val threshold=when(assistance){0->45;1->60;else->80}
+  val interval=when(assistance){0->10.0;1->20.0;else->30.0}
+  val best=pending.values.filter{it.score>=threshold && (it.score>=90 || time-lastPublish>=interval)}.maxByOrNull{it.score}
+  if(best!=null){
+   broadcast.add(best);reported[best.key]=time;lastPublish=time;pending.remove(best.key)
+   while(broadcast.size>12)broadcast.removeAt(0)
+  }
  }
  val events=mutableListOf<String>()
  private val lastAlert=mutableMapOf<String,Double>()
@@ -511,6 +532,14 @@ private class RaceEngine(seed:Int,private val training:Int=0) {
     }
    }
   }
+  for(a in cars){
+   val beforeCar=old.first{it.id==a.id}
+   val first=kotlin.math.floor(beforeCar.distance/50).toInt()+1
+   val last=kotlin.math.floor(a.distance/50).toInt()
+   val marks=crossing.getValue(a.id)
+   for(k in first..last){marks[k]=time-dt+dt*((k*50.0-beforeCar.distance)/(a.distance-beforeCar.distance)).coerceIn(0.0,1.0)}
+   marks.keys.removeAll{it<last-150}
+  }
   analyse()
   while(events.size>30)events.removeAt(0)
  }
@@ -527,6 +556,8 @@ private fun PhysicsRace(dutch:Boolean,mode:Int=0){
  var running by remember{mutableStateOf(false)}
  var fast by remember{mutableStateOf(false)}
  var revision by remember{mutableStateOf(0)}
+ var assistance by rememberSaveable{mutableStateOf(0)}
+ engine.assistance=assistance
  LaunchedEffect(running,fast,engine){
   while(running){
    delay(33)
@@ -587,13 +618,19 @@ private fun PhysicsRace(dutch:Boolean,mode:Int=0){
  }
  Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=Color(0xFF151922),contentColor=Color.White)){
   Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-   Text(tr("COMMENTARY DESK","COMMENTAARDESK"),color=Color(0xFFFF4055),fontWeight=FontWeight.Bold)
-   if(engine.broadcast.isEmpty())Text(tr("Introduce the grid, race leader and opening battles.","Introduceer de startopstelling, leider en eerste duels."),fontSize=13.sp)
-   engine.broadcast.takeLast(3).asReversed().forEach{hint->
-    Text(if(!dutch)hint.title else when(hint.title){"POSITION GAIN"->"PLAATSEN GEWONNEN";"CLOSING GAP"->"GAT WORDT KLEINER";else->"SPANNEND DUEL"},color=Color(0xFF65B9FF),fontWeight=FontWeight.Bold,fontSize=11.sp)
+   Text(tr("APEX PRODUCER","APEX REGIE"),color=Color(0xFFFF4055),fontWeight=FontWeight.Bold)
+   Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
+    listOf("Rookie","Pro","Expert").forEachIndexed{i,label->FilterChip(selected=assistance==i,onClick={assistance=i},label={Text(label)})}
+   }
+   if(engine.broadcast.isEmpty())Text(tr("Introduce the grid and watch the opening battles.","Introduceer de startopstelling en bekijk de eerste duels."),fontSize=13.sp)
+   engine.broadcast.lastOrNull()?.let{hint->
+    Text(if(dutch)hint.titleNl else hint.title,color=if(hint.score>=80)Color(0xFFFFB34F)else Color(0xFF65B9FF),fontWeight=FontWeight.Bold,fontSize=11.sp)
     Text(if(dutch)hint.nl else hint.en,fontSize=14.sp)
-    Text(if(dutch)hint.tipNl else hint.tipEn,color=Color(0xFFABB5C4),fontSize=12.sp)
+    if(assistance==0)Text(if(dutch)hint.tipNl else hint.tipEn,color=Color(0xFFABB5C4),fontSize=12.sp)
     Text(tr("Race time ","Racetijd ")+hint.at.toInt()+"s",color=Color(0xFFABB5C4),fontSize=10.sp)
+   }
+   engine.broadcast.dropLast(1).takeLast(2).asReversed().forEach{hint->
+    Text((hint.at.toInt().toString()+"s • ")+(if(dutch)hint.nl else hint.en),color=Color(0xFFABB5C4),fontSize=11.sp)
    }
   }
  }
