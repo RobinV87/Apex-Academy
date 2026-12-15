@@ -53,7 +53,7 @@ private val scenarios=listOf(
  ))
 )
 @Composable
-internal fun RaceScenarios(dutch:Boolean,initialMode:Int=0) {
+internal fun RaceScenarios(dutch:Boolean,initialMode:Int=0,onTelemetry:((org.json.JSONObject)->Unit)?=null) {
  fun tr(en:String,nl:String)=if(dutch) nl else en
  var mode by rememberSaveable { mutableStateOf(initialMode) }
  Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -65,12 +65,13 @@ internal fun RaceScenarios(dutch:Boolean,initialMode:Int=0) {
  if(mode==2) {
   TextButton(onClick={legacy=!legacy}){Text(if(legacy)tr("Physics training","Fysicatraining")else tr("Classic exercises","Klassieke oefeningen"))}
  }
- if(mode!=2 || !legacy){key(mode){PhysicsRace(dutch,mode)};return}
+ if(mode!=2 || !legacy){key(mode){PhysicsRace(dutch,mode,onTelemetry)};return}
  var choice by rememberSaveable { mutableStateOf(0) }
  var step by rememberSaveable { mutableStateOf(0) }
  var playing by remember { mutableStateOf(false) }
  val scenario=scenarios[choice]
  val current=scenario.frames[step]
+ LaunchedEffect(choice,step,onTelemetry!=null){onTelemetry?.invoke(org.json.JSONObject().apply{put("scenario",scenario.en);put("step",step);put("lap",current.lap);put("flag",current.flag);put("en",current.en);put("nl",current.nl)})}
  val names=listOf("Morgan","Weber","Rossi")
  val accent=Color(0xFFFF4055)
  LaunchedEffect(playing,choice,step) {
@@ -667,7 +668,7 @@ private class RaceEngine(seed:Int,private val training:Int=0,private val totalLa
  }
 }
 @Composable
-private fun PhysicsRace(dutch:Boolean,mode:Int=0){
+private fun PhysicsRace(dutch:Boolean,mode:Int=0,onTelemetry:((org.json.JSONObject)->Unit)?=null){
  fun tr(en:String,nl:String)=if(dutch)nl else en
  var seed by rememberSaveable{mutableStateOf(42)}
  var reset by remember{mutableStateOf(0)}
@@ -688,6 +689,17 @@ private fun PhysicsRace(dutch:Boolean,mode:Int=0){
    repeat(if(fast)4 else 1){engine.tick(1.0/30)}
    revision++
    if((engine.cars.all{it.retired} || engine.cars.first().distance>=engine.length*total))running=false
+  }
+ }
+ val telemetryCallback by rememberUpdatedState(onTelemetry)
+ LaunchedEffect(engine){
+  while(true){
+   telemetryCallback?.invoke(org.json.JSONObject().apply{
+    put("circuit",engine.circuit.name);put("seed",seed);put("raceSeconds",engine.time);put("running",running);put("speedMultiplier",if(fast)4 else 1);put("rain",engine.rain);put("yellow",engine.time<engine.yellowUntil)
+    put("cars",org.json.JSONArray().apply{engine.cars.forEach{a->put(org.json.JSONObject().apply{put("number",grid[a.id].number);put("distance",a.distance);put("lane",a.lane);put("speed",a.speed);put("tyre",a.tyre.label);put("retired",a.retired);put("action",a.action)})}})
+    put("events",org.json.JSONArray().apply{engine.broadcast.forEach{e->put(org.json.JSONObject().apply{put("key",e.key);put("raceSeconds",e.at);put("en",e.en);put("nl",e.nl)})}})
+   })
+   delay(500)
   }
  }
  val refresh=revision
