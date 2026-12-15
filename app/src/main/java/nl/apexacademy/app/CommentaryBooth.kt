@@ -145,7 +145,7 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
   if(countdown>0) { delay(1000); if(countdown==1) { countdown=0; start() } else countdown-- }
  }
  LaunchedEffect(recorder) {
-  while(recorder!=null) { seconds=audioMillis()/1000; amplitude=if(paused)0f else runCatching { (recorder?.maxAmplitude ?: 0)/32767f }.getOrDefault(0f); if(!paused){peaks=(peaks+amplitude).takeLast(100);peakHold=maxOf(peakHold,amplitude);if(amplitude>.95f)hotSamples++}; delay(100) }
+  while(recorder!=null) { seconds=audioMillis()/1000; amplitude=if(paused)0f else runCatching { (recorder?.maxAmplitude ?: 0)/32767f }.getOrDefault(0f); if(!paused){peaks=(peaks+amplitude).takeLast(100);peakHold=maxOf(peakHold,amplitude);if(amplitude>.95f)hotSamples++}; delay(33) }
  }
  DisposableEffect(Unit) {
   onDispose { finish(true); stopPlayback() }
@@ -174,13 +174,13 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
      Text(if(testing && recorder!=null)"MIC CHECK" else if(paused)"PAUSED" else if(recorder!=null)"● ON AIR" else "Ready to go",color=if(recorder!=null)accent else Color(0xFF55D98B))
     }
     Text(if(countdown>0)countdown.toString() else "%02d:%02d".format(seconds/60,seconds%60),style=MaterialTheme.typography.displayLarge,color=Color(0xFFF5EEFF))
-    val smoothLevel by androidx.compose.animation.core.animateFloatAsState(amplitude,animationSpec=androidx.compose.animation.core.tween(120),label="input")
+    val smoothLevel by androidx.compose.animation.core.animateFloatAsState(amplitude,animationSpec=androidx.compose.animation.core.tween(if(amplitude>0.08f)35 else 100),label="input")
     val pulse=androidx.compose.animation.core.rememberInfiniteTransition(label="flow")
     val phase by pulse.animateFloat(initialValue=0f,targetValue=6.283185f,animationSpec=androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(4800,easing=androidx.compose.animation.core.LinearEasing)),label="orbit")
     androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(156.dp).clip(RoundedCornerShape(24.dp)).background(Brush.horizontalGradient(listOf(Color(0xFF211539),Color(0xFF10283A))))){
      val center=androidx.compose.ui.geometry.Offset(size.width/2,size.height/2)
      val radius=size.height*.29f
-     val energy=if(recorder!=null && !paused)smoothLevel else 0f
+     val energy=if(recorder!=null && !paused)kotlin.math.sqrt(((smoothLevel-.008f).coerceAtLeast(0f)*3.5f).coerceIn(0f,1f)) else 0f
      drawCircle(Brush.radialGradient(listOf(Color(0xFF9854FF).copy(alpha=.25f+energy*.25f),Color.Transparent),center=center,radius=radius*1.7f),radius*1.7f,center)
      val glow=Brush.linearGradient(listOf(Color(0xFF65E8FF),Color(0xFFB084FF),Color(0xFFFF65C3)))
      repeat(4){ring->
@@ -188,7 +188,7 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
       for(i in 0..120){
        val angle=i/120.0*2*kotlin.math.PI
        val sample=if(peaks.isEmpty())0f else peaks[(i*peaks.size/121).coerceAtMost(peaks.lastIndex)]
-       val r=radius*(.72f+ring*.18f)+radius*(.025f+energy*.18f)*kotlin.math.sin(angle*7+phase+ring).toFloat()+radius*sample*energy*.15f
+       val r=radius*(.65f+ring*.15f+energy*.22f)+radius*(.012f+energy*.24f)*kotlin.math.sin(angle*7+phase+ring).toFloat()+radius*kotlin.math.sqrt(sample.coerceIn(0f,1f))*energy*.12f
        val x=center.x+kotlin.math.cos(angle).toFloat()*r
        val y=center.y+kotlin.math.sin(angle).toFloat()*r
        if(i==0)path.moveTo(x,y)else path.lineTo(x,y)
