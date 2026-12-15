@@ -44,6 +44,8 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
  var recorder by remember { mutableStateOf<PulseCapture?>(null) }
  var pending by remember { mutableStateOf<File?>(null) }
  var player by remember { mutableStateOf<MediaPlayer?>(null) }
+ var ambiencePlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+ var effectsPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
  var playing by remember { mutableStateOf<String?>(null) }
  var selected by remember { mutableStateOf<File?>(null) }
  var deleteTarget by remember { mutableStateOf<File?>(null) }
@@ -108,7 +110,7 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
   listOf(tr("Describe visible rain and changes in grip.","Beschrijf zichtbare regen en veranderingen in grip."),tr("Compare drivers on different tyres.","Vergelijk coureurs op verschillende banden."),tr("Explain competing tyre strategies and uncertainty as conditions evolve.","Leg verschillende bandenstrategieën en onzekerheid uit terwijl omstandigheden veranderen."))
  )
  val cues=listOf(tr("Who is involved?","Wie is betrokken?"),tr("What changed?","Wat veranderde?"),tr("Why does it matter?","Waarom is het belangrijk?"),tr("What can you confirm?","Wat kun je bevestigen?"))
- fun stopPlayback() { player?.let { runCatching { it.release() } }; player=null; playing=null }
+ fun stopPlayback() { listOfNotNull(player,ambiencePlayer,effectsPlayer).forEach { runCatching { it.release() } }; player=null; ambiencePlayer=null; effectsPlayer=null; playing=null }
  fun finish(save:Boolean) {
   val active=recorder ?: return
   val file=pending
@@ -351,6 +353,20 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
     prefs.getString(file.name+"_title","")?.takeIf{it.isNotBlank()}?.let{Text(it,style=MaterialTheme.typography.titleMedium)}
     if(File(folder,file.nameWithoutExtension+".jsonl").exists())Text(tr("Race telemetry attached","Racetelemetrie bijgevoegd"),color=accent)
     Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(file.lastModified())))
+    var voiceMix by remember(file.name){mutableStateOf(prefs.getFloat(file.name+"_voice_mix",1f))}
+    var raceMix by remember(file.name){mutableStateOf(prefs.getFloat(file.name+"_race_mix",0f))}
+    var fxMix by remember(file.name){mutableStateOf(prefs.getFloat(file.name+"_fx_mix",0f))}
+    val hasRace=File(folder,file.nameWithoutExtension+".jsonl").exists()
+    if(hasRace){
+     Text(tr("Broadcast mixer","Uitzendmixer"),color=Color(0xFFD8B4FE),style=MaterialTheme.typography.titleMedium)
+     Text(tr("Commentary","Commentaar")+"  "+(voiceMix*100).toInt()+"%")
+     Slider(value=voiceMix,onValueChange={voiceMix=it;prefs.edit().putFloat(file.name+"_voice_mix",it).apply();if(playing==file.name)player?.setVolume(it,it)})
+     Text(tr("Simulated race ambience","Gesimuleerd racegeluid")+"  "+(raceMix*100).toInt()+"%")
+     Slider(value=raceMix,onValueChange={raceMix=it;prefs.edit().putFloat(file.name+"_race_mix",it).apply();if(playing==file.name)ambiencePlayer?.setVolume(it,it)})
+     Text(tr("Broadcast cues","Uitzendsignalen")+"  "+(fxMix*100).toInt()+"%")
+     Slider(value=fxMix,onValueChange={fxMix=it;prefs.edit().putFloat(file.name+"_fx_mix",it).apply();if(playing==file.name)effectsPlayer?.setVolume(it,it)})
+     Text(tr("Non-destructive playback mix. Synthetic engine bed and opening cue; original voice unchanged.","Niet-destructieve afspeelmix. Synthetisch motorgeluid en openingssignaal; originele stem ongewijzigd."),style=MaterialTheme.typography.bodySmall)
+    }
     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
      Button(enabled=recorder==null && countdown==0,onClick={
       if(playing==file.name) stopPlayback() else {
@@ -360,8 +376,20 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
         next.setDataSource(file.absolutePath); next.prepare()
         next.setOnCompletionListener { stopPlayback() }
         next.setOnErrorListener { _,_,_ -> stopPlayback(); status=tr("Playback failed","Afspelen mislukt"); true }
-        player=next; playing=file.name; next.start()
-       } catch(e:Exception) { runCatching { next.release() }; player=null; playing=null; status=tr("Playback failed","Afspelen mislukt") }
+        player=next; playing=file.name
+        next.setVolume(voiceMix,voiceMix)
+        if(hasRace){
+         runCatching{
+          val bed=File(context.cacheDir,"apex_race_bed_v1.wav")
+          val cue=File(context.cacheDir,"apex_broadcast_cue_v1.wav")
+          if(!bed.exists())writeBroadcastSound(bed,false)
+          if(!cue.exists())writeBroadcastSound(cue,true)
+          ambiencePlayer=MediaPlayer().also{it.setDataSource(bed.absolutePath);it.isLooping=true;it.prepare();it.setVolume(raceMix,raceMix)}
+          effectsPlayer=MediaPlayer().also{it.setDataSource(cue.absolutePath);it.prepare();it.setVolume(fxMix,fxMix)}
+         }.onFailure{runCatching{ambiencePlayer?.release()};runCatching{effectsPlayer?.release()};ambiencePlayer=null;effectsPlayer=null;status=tr("Voice playback only: ambience unavailable","Alleen stem: racegeluid niet beschikbaar")}
+        }
+        next.start();ambiencePlayer?.start();effectsPlayer?.start()
+       } catch(e:Exception) { runCatching { next.release() }; stopPlayback(); status=tr("Playback failed","Afspelen mislukt") }
       }
      }) { Text(if(playing==file.name) tr("Stop","Stop") else tr("Play","Afspelen")) }
      OutlinedButton(onClick={selected=file}) { Text(tr("Review","Beoordeel")) }
@@ -551,4 +579,29 @@ private fun recoverPulseFiles(folder:File,prefs:android.content.SharedPreference
   }
  }
  return count
+}
+
+/** Small original synthetic sound beds, generated locally without licensed audio assets. */
+private fun writeBroadcastSound(file:File,cue:Boolean){
+ val rate=44100
+ val count=rate*(if(cue)1 else 4)
+ val temp=File(file.parentFile,file.name+".part")
+ java.io.RandomAccessFile(temp,"rw").use{out->
+  out.setLength(0);out.write(ByteArray(44))
+  val data=java.nio.ByteBuffer.allocate(count*2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+  val tau=2*kotlin.math.PI
+  for(i in 0 until count){
+   val t=i.toDouble()/rate
+   val sample=if(cue){
+    val env=kotlin.math.sin(kotlin.math.PI*t).coerceAtLeast(0.0)
+    (kotlin.math.sin(tau*440*t)+.5*kotlin.math.sin(tau*660*t))*env*.12
+   }else{
+    val phase=tau*100*t+2*kotlin.math.sin(tau*t/4)
+    (.55*kotlin.math.sin(phase)+.25*kotlin.math.sin(phase*2)+.12*kotlin.math.sin(phase*4)+.08*kotlin.math.sin(phase*7))*.16
+   }
+   data.putShort((sample*32767).toInt().coerceIn(-32768,32767).toShort())
+  }
+  out.write(data.array());writePulseHeader(out);out.fd.sync()
+ }
+ check(temp.renameTo(file))
 }
