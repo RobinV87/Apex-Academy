@@ -53,9 +53,9 @@ private val scenarios=listOf(
  ))
 )
 @Composable
-internal fun RaceScenarios(dutch:Boolean) {
+internal fun RaceScenarios(dutch:Boolean,initialMode:Int=0) {
  fun tr(en:String,nl:String)=if(dutch) nl else en
- var mode by rememberSaveable { mutableStateOf(0) }
+ var mode by rememberSaveable { mutableStateOf(initialMode) }
  Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
  FilterChip(selected=mode==0,onClick={mode=0},label={Text(tr("Live Race","Live race"))})
  FilterChip(selected=mode==1,onClick={mode=1},label={Text(tr("Custom GP","Eigen GP"))})
@@ -723,6 +723,7 @@ private fun PhysicsRace(dutch:Boolean,mode:Int=0){
   TextButton(onClick={running=false;seed=kotlin.random.Random.nextInt(1,Int.MAX_VALUE)}){Text(tr("New","Nieuw"))}
   FilterChip(selected=fast,onClick={fast=!fast},label={Text("4×")})
  }
+ val mapPanel:@Composable ()->Unit={
  Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=Color(0xFF151922),contentColor=Color.White)){
   Column(Modifier.padding(8.dp)){
    Canvas(Modifier.fillMaxWidth().height(320.dp)){
@@ -749,6 +750,9 @@ private fun PhysicsRace(dutch:Boolean,mode:Int=0){
    Text(tr("2026 race numbers • simulated race","Startnummers 2026 • gesimuleerde race"),fontSize=12.sp)
   }
  }
+
+ }
+ val producerPanel:@Composable ()->Unit={
  Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=Color(0xFF151922),contentColor=Color.White)){
   Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
    Text(tr("APEX PRODUCER","APEX REGIE"),color=Color(0xFFFF4055),fontWeight=FontWeight.Bold)
@@ -767,9 +771,14 @@ private fun PhysicsRace(dutch:Boolean,mode:Int=0){
    }
   }
  }
+
  Text(tr("LIVE EVENTS","LIVE GEBEURTENISSEN"),color=Color(0xFFFF4055),fontWeight=FontWeight.Bold)
  engine.events.takeLast(3).asReversed().forEach{Text(it,fontSize=13.sp)}
  if(engine.events.isEmpty())Text(tr("Watch the start and developing battles.","Bekijk de start en de duels."))
+
+ }
+ val timingPanel:@Composable ()->Unit={
+ Text(tr("TIMING TOWER","TIJDWAARNEMING"),color=Color(0xFFFF4055),fontWeight=FontWeight.Bold)
  cars.forEachIndexed{i,a->
   Row(Modifier.fillMaxWidth().background(if(i%2==0)Color(0xFF202630)else Color(0xFF151922)).padding(5.dp),verticalAlignment=Alignment.CenterVertically){
    Text("P"+(i+1),Modifier.width(30.dp),color=Color.White,fontSize=11.sp)
@@ -779,6 +788,18 @@ private fun PhysicsRace(dutch:Boolean,mode:Int=0){
    Text((a.speed*3.6).toInt().toString()+" km/h",Modifier.weight(1f),color=Color.White,fontSize=11.sp)
    Box(Modifier.size(19.dp).background(when(a.tyre){RaceTyre.SOFT->Color(0xFFFF4055);RaceTyre.MEDIUM->Color(0xFFFFD84D);RaceTyre.HARD->Color.White;RaceTyre.INTERMEDIATE->Color(0xFF55D98B);RaceTyre.WET->Color(0xFF65B9FF)},androidx.compose.foundation.shape.CircleShape),contentAlignment=Alignment.Center){Text(a.tyre.label,color=Color.Black,fontSize=10.sp,fontWeight=FontWeight.Bold)}
    Text(if(a.retired)"DNF" else if(a.recovery>0)"INCIDENT" else if(a.pitRemaining>0)"PIT "+a.pitRemaining.toInt()+"s" else if(a.damage>0)"DMG "+(a.damage*100).toInt()+"%" else (a.wear*100).toInt().toString()+"% / "+a.stops,Modifier.weight(1.1f),color=if(a.action=="ATTACK")Color(0xFF55D98B)else Color(0xFFABB5C4),fontSize=9.sp)
+  }
+ }
+
+ }
+ BoxWithConstraints(Modifier.fillMaxWidth()){
+  if(maxWidth>=650.dp){
+   Row(horizontalArrangement=Arrangement.spacedBy(12.dp)){
+    Column(Modifier.weight(1.4f),verticalArrangement=Arrangement.spacedBy(8.dp)){mapPanel();producerPanel()}
+    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){timingPanel()}
+   }
+  }else{
+   Column(verticalArrangement=Arrangement.spacedBy(10.dp)){mapPanel();producerPanel();timingPanel()}
   }
  }
  if(engine.incidentLog.isNotEmpty()) { Text(tr("INCIDENT LOG","INCIDENTLOG"),fontWeight=FontWeight.Bold);engine.incidentLog.takeLast(4).forEach{Text(it,fontSize=11.sp)} }
