@@ -358,6 +358,7 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
     var fxMix by remember(file.name){mutableStateOf(prefs.getFloat(file.name+"_fx_mix",0f))}
     val hasRace=File(folder,file.nameWithoutExtension+".jsonl").exists()
     if(hasRace){
+     ReplayDesk(File(folder,file.nameWithoutExtension+".jsonl"),if(playing==file.name)player else null,dutch){ms->if(playing==file.name){player?.seekTo(ms);ambiencePlayer?.let{a->runCatching{a.seekTo(ms%a.duration.coerceAtLeast(1))}};effectsPlayer?.let{a->runCatching{a.seekTo(ms.coerceAtMost(a.duration));if(ms>=a.duration)a.pause()else a.start()}}}}
      Text(tr("Broadcast mixer","Uitzendmixer"),color=Color(0xFFD8B4FE),style=MaterialTheme.typography.titleMedium)
      Text(tr("Commentary","Commentaar")+"  "+(voiceMix*100).toInt()+"%")
      Slider(value=voiceMix,onValueChange={voiceMix=it;prefs.edit().putFloat(file.name+"_voice_mix",it).apply();if(playing==file.name)player?.setVolume(it,it)})
@@ -604,4 +605,74 @@ private fun writeBroadcastSound(file:File,cue:Boolean){
   out.write(data.array());writePulseHeader(out);out.fd.sync()
  }
  check(temp.renameTo(file))
+}
+
+private data class ReplayFrame(val ms:Long,val json:org.json.JSONObject)
+private data class ReplayEvent(val ms:Long,val text:String)
+@Composable
+private fun ReplayDesk(sidecar:File,player:MediaPlayer?,dutch:Boolean,onSeek:(Int)->Unit){
+ fun tr(en:String,nl:String)=if(dutch)nl else en
+ var expanded by remember(sidecar){mutableStateOf(false)}
+ TextButton(onClick={expanded=!expanded}){Text(tr("Race replay studio","Raceherhaling")+" "+if(expanded)"▴" else "▾")}
+ if(!expanded)return
+ var frames by remember(sidecar){mutableStateOf(emptyList<ReplayFrame>())}
+ var loaded by remember(sidecar){mutableStateOf(false)}
+ LaunchedEffect(sidecar){
+  frames=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
+   runCatching{sidecar.useLines{lines->lines.mapNotNull{line->runCatching{val j=org.json.JSONObject(line);ReplayFrame(j.getLong("audioMs"),j)}.getOrNull()}.toList().sortedBy{it.ms}}}.getOrDefault(emptyList())
+  };loaded=true
+ }
+ if(!loaded){Text(tr("Loading telemetry…","Telemetrie laden…"));return}
+ if(frames.isEmpty()){Text(tr("No usable telemetry","Geen bruikbare telemetrie"));return}
+ val raceFrames=remember(frames){frames.filter{it.json.has("cars")||it.json.has("scenario")}}
+ val events=remember(frames,dutch){
+  val seen=mutableSetOf<String>();val result=mutableListOf<ReplayEvent>()
+  frames.forEach{f->
+   val a=f.json.optJSONArray("events")
+   if(a!=null)for(i in 0 until a.length()){
+    val e=a.optJSONObject(i)?:continue
+    val key=e.optString("key")+":"+e.optDouble("raceSeconds")
+    if(seen.add(key))result.add(ReplayEvent(f.ms,e.optString(if(dutch)"nl" else "en")))
+   }
+   if(f.json.has("marker"))result.add(ReplayEvent(f.ms,f.json.optString("marker")))
+  };result.sortedBy{it.ms}
+ }
+ var position by remember(sidecar){mutableStateOf(0L)}
+ var duration by remember(sidecar){mutableStateOf(frames.last().ms.coerceAtLeast(1))}
+ var dragging by remember{mutableStateOf(false)}
+ LaunchedEffect(player,frames){
+  if(player!=null)while(true){
+   runCatching{duration=player.duration.toLong().coerceAtLeast(1);if(!dragging)position=player.currentPosition.toLong()}
+   delay(100)
+  }
+ }
+ val frame=raceFrames.lastOrNull{it.ms<=position}?.json
+ Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=Color(0xFF151126),contentColor=Color.White)){
+  Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+   Text("APEX / REPLAY",color=Color(0xFFD8B4FE),style=MaterialTheme.typography.titleLarge)
+   Text("%02d:%02d.%01d".format(position/60000,position/1000%60,position/100%10),color=Color(0xFF65E8FF),style=MaterialTheme.typography.headlineMedium)
+   Slider(value=(position.toFloat()/duration).coerceIn(0f,1f),onValueChange={dragging=true;position=(it*duration).toLong()},onValueChangeFinished={onSeek(position.coerceAtMost(Int.MAX_VALUE.toLong()).toInt());dragging=false})
+   Text(if(player==null)tr("Telemetry preview • Play recording to synchronize audio","Telemetrievoorbeeld • Speel opname af voor synchronisatie")else tr("Synced to commentary playback","Gesynchroniseerd met commentaar"),style=MaterialTheme.typography.bodySmall)
+   if(frame!=null){
+    Text(frame.optString("circuit",frame.optString("scenario")),color=Color(0xFFD8B4FE))
+    val cars=frame.optJSONArray("cars")
+    if(cars!=null){
+     val ranked=(0 until cars.length()).mapNotNull{cars.optJSONObject(it)}.sortedWith(compareBy<org.json.JSONObject>{it.optBoolean("retired")}.thenByDescending{it.optDouble("distance",0.0)})
+     ranked.take(10).forEachIndexed{i,c->
+      Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+       Text("P"+(i+1)+"  #"+c.optInt("number"),color=Color(0xFF65E8FF))
+       Text(if(c.optBoolean("retired"))"DNF" else "${(c.optDouble("speed",0.0)*3.6).toInt()} km/h  •  ${c.optString("tyre")}")
+      }
+     }
+    }else Text(frame.optString(if(dutch)"nl" else "en"))
+   }
+   Text(tr("Race highlights","Racehoogtepunten"),color=Color(0xFFFF749A))
+   if(events.isEmpty())Text(tr("No recorded events","Geen opgenomen gebeurtenissen"))
+   events.forEach{e->
+    TextButton(onClick={position=e.ms.coerceIn(0L,duration);onSeek(position.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())}){
+     Text("%02d:%02d  ".format(e.ms/60000,e.ms/1000%60)+e.text,color=Color(0xFFD8B4FE))
+    }
+   }
+  }
+ }
 }
