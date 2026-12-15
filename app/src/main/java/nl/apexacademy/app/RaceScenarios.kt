@@ -822,14 +822,31 @@ private fun PhysicsRace(dutch:Boolean,mode:Int=0,onTelemetry:((org.json.JSONObje
     val m=PathMeasure();m.setPath(track,true)
     val start=m.getPosition(0f);val tangent0=m.getTangent(0f)
     val normal=Offset(-tangent0.y,tangent0.x)
-    val pitSide=normal*20.dp.toPx()
+    val pitSide=normal*32.dp.toPx()
     val pitEntry=m.getPosition(m.length*.96f)
     val pitExit=m.getPosition(m.length*.04f)
     val pitBox=start+pitSide
-    val pitPath=Path().apply{moveTo(pitEntry.x,pitEntry.y);lineTo(pitBox.x,pitBox.y);lineTo(pitExit.x,pitExit.y)}
-    drawPath(pitPath,Color(0xFF35B6CE),style=Stroke(4.dp.toPx(),cap=StrokeCap.Round))
-    fun pitPoint(t:Float):Offset=if(t<.5f)pitEntry+(pitBox-pitEntry)*(t*2) else pitBox+(pitExit-pitBox)*((t-.5f)*2)
-    for(team in 0..10){drawCircle(Color(0xFFFFC45B),2.dp.toPx(),pitPoint(.25f+team*.05f))}
+    val approach=pitEntry+pitSide
+    val departure=pitExit+pitSide
+    val pitPath=Path().apply{moveTo(pitEntry.x,pitEntry.y);lineTo(approach.x,approach.y);lineTo(pitBox.x,pitBox.y);lineTo(departure.x,departure.y);lineTo(pitExit.x,pitExit.y)}
+    val pm=PathMeasure();pm.setPath(pitPath,false)
+    fun pitPoint(t:Float):Offset=pm.getPosition(pm.length*t.coerceIn(0f,1f))
+    drawPath(pitPath,Color(0xFF080B10),style=Stroke(12.dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round))
+    drawPath(pitPath,Color(0xFF354D60),style=Stroke(8.dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round))
+    drawPath(pitPath,Color(0xFF35B6CE),style=Stroke(1.dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round))
+    val teamColors=listOf(0xFFFF922E,0xFF488AFF,0xFFFF4055,0xFF56DCCB,0xFF56C68C,0xFF80BFFF,0xFFFF91C8,0xFFD8D8D8,0xFFEF8D86,0xFFB4B8FF,0xFFE6C875)
+    for(team in 0..10){
+     val t=.25f+team*.05f
+     val bay=pitPoint(t)
+     val direction=pm.getTangent(pm.length*t)
+     val outward=Offset(-direction.y,direction.x).let{if(it.x*normal.x+it.y*normal.y>=0)it else it*-1f}
+     val edge=bay+outward*5.dp.toPx()
+     val back=bay+outward*15.dp.toPx()
+     val half=direction*3.dp.toPx()
+     val garage=Path().apply{moveTo((edge-half).x,(edge-half).y);lineTo((edge+half).x,(edge+half).y);lineTo((back+half).x,(back+half).y);lineTo((back-half).x,(back-half).y);close()}
+     drawPath(garage,Color(teamColors[team]))
+     drawPath(garage,Color(0xFF10151B),style=Stroke(1.dp.toPx()))
+    }
     for(i in 0..5){
      val from=start+normal*((i-3)*2.dp.toPx())
      val to=from+normal*2.dp.toPx()
@@ -837,7 +854,7 @@ private fun PhysicsRace(dutch:Boolean,mode:Int=0,onTelemetry:((org.json.JSONObje
     }
     val labelPaint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{color=android.graphics.Color.WHITE;textSize=10.sp.toPx();isFakeBoldText=true}
     drawContext.canvas.nativeCanvas.drawText("S/F",start.x+7.dp.toPx(),start.y-7.dp.toPx(),labelPaint)
-    drawContext.canvas.nativeCanvas.drawText("PIT",pitBox.x+5.dp.toPx(),pitBox.y+10.dp.toPx(),labelPaint)
+    drawContext.canvas.nativeCanvas.drawText("PIT LANE",pitBox.x+normal.x*23.dp.toPx(),pitBox.y+normal.y*23.dp.toPx(),labelPaint)
     cars.asReversed().forEach{a->
      if(a.retired || a.finishRank>0)return@forEach
      val dist=(((a.distance%engine.length+engine.length)%engine.length)/engine.length).toFloat()*m.length
