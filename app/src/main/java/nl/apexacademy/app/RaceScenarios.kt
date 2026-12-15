@@ -732,6 +732,28 @@ private fun PhysicsRace(dutch:Boolean,mode:Int=0,onTelemetry:((org.json.JSONObje
  if(mode==1) Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
   listOf(tr("Dry","Droog"),tr("Changing","Wisselend"),tr("Rain","Regen")).forEachIndexed{i,label->FilterChip(selected=weather==i,onClick={running=false;weather=i},label={Text(label)})}
  }
+ val flag=when{
+  done || leader.finishRank>0->"CHEQUERED"
+  engine.time<engine.yellowUntil->"YELLOW"
+  engine.time==0.0->"GRID"
+  else->"GREEN"
+ }
+ val flagColor=when(flag){"YELLOW"->Color(0xFFFFD84D);"GREEN"->Color(0xFF55D98B);else->Color.White}
+ Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=Color(0xFF151922),contentColor=Color.White)){
+  Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+   Canvas(Modifier.size(64.dp,40.dp)){
+    if(flag=="CHEQUERED"){
+     for(y in 0..3)for(x in 0..5)drawRect(if((x+y)%2==0)Color.White else Color.Black,topLeft=Offset(x*size.width/6,y*size.height/4),size=androidx.compose.ui.geometry.Size(size.width/6,size.height/4))
+    }else if(flag=="GRID"){
+     for(x in 0..4)drawCircle(Color(0xFFFF4055),size.width/12,Offset((x+.5f)*size.width/5,size.height/2))
+    }else drawRect(flagColor)
+   }
+   Column{
+    Text(when(flag){"CHEQUERED"->tr("CHEQUERED FLAG","GEVLOKTE VLAG");"YELLOW"->tr("YELLOW FLAG","GELE VLAG");"GRID"->tr("START GRID","STARTOPSTELLING");else->tr("GREEN FLAG","GROENE VLAG")},color=flagColor,fontWeight=FontWeight.Bold)
+    Text(when(flag){"CHEQUERED"->tr("Race finish • drivers finish individually","Finish • coureurs finishen individueel");"YELLOW"->tr("Danger • slow down, no overtaking","Gevaar • vertraag, niet inhalen");"GRID"->tr("Ready to start","Klaar voor de start");else->tr("Track clear • racing permitted","Baan vrij • racen toegestaan")},fontSize=12.sp)
+   }
+  }
+ }
  Text(tr("Rain ","Regen ")+(engine.rain*100).toInt()+"% • "+tr("Track water ","Baanwater ")+engine.wetness.joinToString(" / "){(it*100).toInt().toString()+"%"},fontSize=12.sp)
  if(mode==2){
   Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
