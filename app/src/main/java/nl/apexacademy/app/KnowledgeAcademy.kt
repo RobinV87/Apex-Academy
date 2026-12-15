@@ -132,13 +132,29 @@ internal fun KnowledgeAcademy(dutch:Boolean, completed:Set<String>, onComplete:(
  var correctCount by rememberSaveable { mutableStateOf(0) }
  var teaching by rememberSaveable { mutableStateOf(false) }
  var hint by rememberSaveable { mutableStateOf(false) }
- fun start(pool:List<Lesson>, learn:Boolean){
-  session=ArrayList(pool.shuffled().sortedBy{item->val e=skill(item.group,item.level); if(item.id in e.missed) 0 else if(item.id !in e.seen) 1 else 2}.take(5).map{it.id});cursor=0;answer=-1;correctCount=0;teaching=learn;hint=false
+ val today=java.time.LocalDate.now().toEpochDay()
+ var dailyDone by remember { mutableStateOf(prefs.getLong("daily_done",-1L)==today) }
+ var dailySession by rememberSaveable { mutableStateOf(false) }
+ fun priority(item:Lesson):Int {
+  val e=skill(item.group,item.level)
+  return when {
+   item.id in e.missed -> 0
+   item.id in e.correct && prefs.getLong("due_"+item.id,0L)<=today -> 1
+   item.id !in e.seen -> 2
+   else -> 3
+  }
+ }
+ fun start(pool:List<Lesson>, learn:Boolean, daily:Boolean=false){
+  dailySession=daily
+  session=ArrayList(pool.shuffled().sortedBy{priority(it)}.take(5).map{it.id});cursor=0;answer=-1;correctCount=0;teaching=learn;hint=false
  }
  fun record(item:Lesson,correct:Boolean){
   val key=item.group*3+item.level
   val next=skill(item.group,item.level).record(item.id,correct)
   evidence[key]=next
+  val streak=if(correct) (prefs.getInt("review_streak_"+item.id,0)+1).coerceAtMost(5) else 0
+  val interval=if(correct) listOf(0,1,3,7,14,30)[streak] else 0
+  prefs.edit().putInt("review_streak_"+item.id,streak).putLong("due_"+item.id,today+interval).apply()
   prefs.edit().putInt("v2_attempts_$key",next.attempts).putStringSet("v2_correct_$key",next.correct).putStringSet("v2_missed_$key",next.missed).apply()
  }
  var expanded by rememberSaveable { mutableStateOf(-1) }
@@ -167,6 +183,17 @@ internal fun KnowledgeAcademy(dutch:Boolean, completed:Set<String>, onComplete:(
    start(pool.take(5),false)
   },modifier=Modifier.fillMaxWidth(),colors=ButtonDefaults.buttonColors(containerColor=Color(0xFFD52B43),contentColor=Color.White)){Text(tr("Recommended practice","Aanbevolen oefening"))}
   OutlinedButton(onClick={start(lessons.filter{it.level==0},false)},modifier=Modifier.fillMaxWidth()){Text(tr("Mixed challenge","Gemengde uitdaging"))}
+  val mistakes=lessons.filter{it.id in skill(it.group,it.level).missed}
+  val due=lessons.filter{it.id in skill(it.group,it.level).correct && prefs.getLong("due_"+it.id,0L)<=today}
+  Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=Color(0xFF202833))){
+   Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+    Text(tr("Daily training","Dagelijkse training"),color=Color.White,style=MaterialTheme.typography.titleMedium)
+    Text(if(dailyDone) tr("Completed today","Vandaag voltooid") else tr("Five questions to keep your skills sharp","Vijf vragen om je kennis scherp te houden"),color=Color.White)
+    Button(onClick={start(lessons.filter{it.level==recommended(it.group) || priority(it)<2},false,true)},modifier=Modifier.fillMaxWidth()){Text(tr("Start daily practice","Start dagelijkse training"))}
+    OutlinedButton(onClick={start(mistakes,false)},enabled=mistakes.isNotEmpty(),modifier=Modifier.fillMaxWidth()){Text(tr("Review mistakes","Bekijk fouten")+" · "+mistakes.size,color=Color.White)}
+    OutlinedButton(onClick={start(due,false)},enabled=due.isNotEmpty(),modifier=Modifier.fillMaxWidth()){Text(tr("Spaced review","Gespreide herhaling")+" · "+due.size,color=Color.White)}
+   }
+  }
   Text(tr("Training topics","Trainingsthema’s"),style=MaterialTheme.typography.titleLarge)
   groups.forEachIndexed { g, group ->
    val attempts=levels.indices.sumOf{skill(g,it).attempts}
@@ -210,7 +237,7 @@ internal fun KnowledgeAcademy(dutch:Boolean, completed:Set<String>, onComplete:(
   Text(groups[item.group].get(dutch)+" · "+levels[item.level],style=MaterialTheme.typography.titleMedium)
   if(teaching) Card(Modifier.fillMaxWidth()){Text(item.body.get(dutch),Modifier.padding(16.dp))}
   Text(item.question.get(dutch),style=MaterialTheme.typography.headlineSmall)
-  val order=remember(session,cursor){listOf(0,1,2).shuffled()}
+  val order=rememberSaveable(session,cursor){arrayListOf(0,1,2).apply{shuffle()}}
   order.forEach { index ->
    OutlinedButton(onClick={
     answer=index
@@ -226,7 +253,10 @@ internal fun KnowledgeAcademy(dutch:Boolean, completed:Set<String>, onComplete:(
    Text(if(answer==0)tr("Correct!","Correct!") else tr("Keep learning","Blijf leren"),color=MaterialTheme.colorScheme.primary)
    if(answer!=0) Text(tr("Correct answer: ","Juiste antwoord: ")+item.options[0].get(dutch))
    Text(item.body.get(dutch))
-   Button(onClick={cursor++;answer=-1;hint=false},modifier=Modifier.fillMaxWidth()){Text(tr("Continue","Verder"))}
+   Button(onClick={
+    if(dailySession && cursor+1==session.size){prefs.edit().putLong("daily_done",today).apply();dailyDone=true}
+    cursor++;answer=-1;hint=false
+   },modifier=Modifier.fillMaxWidth()){Text(tr("Continue","Verder"))}
   }
  }
 }
