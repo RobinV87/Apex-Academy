@@ -22,6 +22,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -174,27 +175,34 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
     }
     Text(if(countdown>0)countdown.toString() else "%02d:%02d".format(seconds/60,seconds%60),style=MaterialTheme.typography.displayLarge,color=Color(0xFFF5EEFF))
     val smoothLevel by androidx.compose.animation.core.animateFloatAsState(amplitude,animationSpec=androidx.compose.animation.core.tween(120),label="input")
-    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(100.dp).clip(RoundedCornerShape(20.dp)).background(Brush.horizontalGradient(listOf(Color(0xFF211539),Color(0xFF10283A))))){
-     val values=if(peaks.isEmpty())listOf(0f,0f)else listOf(0f)+peaks
-     val step=size.width/(values.size-1).coerceAtLeast(1)
-     val path=androidx.compose.ui.graphics.Path()
-     val lower=androidx.compose.ui.graphics.Path()
-     values.forEachIndexed{i,v->
-      val x=i*step;val y=size.height*(.5f-v*.44f)
-      if(i==0){path.moveTo(x,y);lower.moveTo(x,size.height-y)}
-      else{
-       val prevY=size.height*(.5f-values[i-1]*.44f)
-       path.cubicTo(x-step/2,prevY,x-step/2,y,x,y)
-       lower.cubicTo(x-step/2,size.height-prevY,x-step/2,size.height-y,x,size.height-y)
+    val pulse=androidx.compose.animation.core.rememberInfiniteTransition(label="flow")
+    val phase by pulse.animateFloat(initialValue=0f,targetValue=6.283185f,animationSpec=androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(4800,easing=androidx.compose.animation.core.LinearEasing)),label="orbit")
+    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(156.dp).clip(RoundedCornerShape(24.dp)).background(Brush.horizontalGradient(listOf(Color(0xFF211539),Color(0xFF10283A))))){
+     val center=androidx.compose.ui.geometry.Offset(size.width/2,size.height/2)
+     val radius=size.height*.29f
+     val energy=if(recorder!=null && !paused)smoothLevel else 0f
+     drawCircle(Brush.radialGradient(listOf(Color(0xFF9854FF).copy(alpha=.25f+energy*.25f),Color.Transparent),center=center,radius=radius*1.7f),radius*1.7f,center)
+     val glow=Brush.linearGradient(listOf(Color(0xFF65E8FF),Color(0xFFB084FF),Color(0xFFFF65C3)))
+     repeat(4){ring->
+      val path=androidx.compose.ui.graphics.Path()
+      for(i in 0..120){
+       val angle=i/120.0*2*kotlin.math.PI
+       val sample=if(peaks.isEmpty())0f else peaks[(i*peaks.size/121).coerceAtMost(peaks.lastIndex)]
+       val r=radius*(.72f+ring*.18f)+radius*(.025f+energy*.18f)*kotlin.math.sin(angle*7+phase+ring).toFloat()+radius*sample*energy*.15f
+       val x=center.x+kotlin.math.cos(angle).toFloat()*r
+       val y=center.y+kotlin.math.sin(angle).toFloat()*r
+       if(i==0)path.moveTo(x,y)else path.lineTo(x,y)
       }
+      path.close()
+      drawPath(path,glow,alpha=.12f,style=androidx.compose.ui.graphics.drawscope.Stroke(8.dp.toPx()))
+      drawPath(path,glow,alpha=1f-ring*.16f,style=androidx.compose.ui.graphics.drawscope.Stroke(1.8.dp.toPx()))
      }
-     drawLine(Color(0xFF55436F),androidx.compose.ui.geometry.Offset(0f,size.height/2),androidx.compose.ui.geometry.Offset(size.width,size.height/2),1.dp.toPx())
-     val glow=Brush.horizontalGradient(listOf(Color(0xFFB084FF),Color(0xFFFF65C3),Color(0xFF65E8FF)))
-     listOf(path,lower).forEach{wave->
-      drawPath(wave,glow,alpha=.16f,style=androidx.compose.ui.graphics.drawscope.Stroke(9.dp.toPx(),cap=androidx.compose.ui.graphics.StrokeCap.Round))
-      drawPath(wave,glow,style=androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx(),cap=androidx.compose.ui.graphics.StrokeCap.Round))
-     }
+     val u=radius*.22f
+     drawRoundRect(Color(0xFFF5EEFF),topLeft=androidx.compose.ui.geometry.Offset(center.x-u*.55f,center.y-u*1.7f),size=androidx.compose.ui.geometry.Size(u*1.1f,u*2.2f),cornerRadius=androidx.compose.ui.geometry.CornerRadius(u*.55f))
+     drawArc(Color(0xFFF5EEFF),0f,180f,false,topLeft=androidx.compose.ui.geometry.Offset(center.x-u,center.y-u*.6f),size=androidx.compose.ui.geometry.Size(u*2,u*2),style=androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx(),cap=androidx.compose.ui.graphics.StrokeCap.Round))
+     drawLine(Color(0xFFF5EEFF),androidx.compose.ui.geometry.Offset(center.x,center.y+u*1.4f),androidx.compose.ui.geometry.Offset(center.x,center.y+u*2),2.dp.toPx())
     }
+    Text(if(testing)tr("Find your level","Vind je niveau")else if(recorder!=null)tr("Your voice. Your broadcast.","Jouw stem. Jouw uitzending.")else tr("Ready when you are.","Klaar wanneer jij dat bent."),color=Color(0xFFD8B4FE),style=MaterialTheme.typography.bodySmall)
     val db=20*kotlin.math.log10(smoothLevel.coerceAtLeast(.001f).toDouble())
     Box(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(50)).background(Color(0xFF332B49))){
      Box(Modifier.fillMaxWidth(((db+60)/60).toFloat().coerceIn(0f,1f)).fillMaxHeight().background(Brush.horizontalGradient(listOf(Color(0xFF65E8FF),Color(0xFFB084FF),Color(0xFFFF65C3)))))
