@@ -55,6 +55,11 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
  var revision by remember { mutableStateOf(0) }
  val tiers=listOf("Rookie","Pro","Expert")
  var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(initialTab) }
+ var gainDb by remember { mutableStateOf(prefs.getFloat("pulse_gain",0f).coerceIn(-12f,12f)) }
+ var gateDb by remember { mutableStateOf(prefs.getFloat("pulse_gate",-55f).coerceIn(-60f,-25f)) }
+ var gateOn by remember { mutableStateOf(prefs.getBoolean("pulse_gate_on",false)) }
+ var compressorOn by remember { mutableStateOf(prefs.getBoolean("pulse_comp_on",false)) }
+ var limiterOn by remember { mutableStateOf(prefs.getBoolean("pulse_limit_on",true)) }
  var usePcm by remember { mutableStateOf(prefs.getBoolean("pulse_pcm",true)) }
  var bands by remember { mutableStateOf(listOf(0f,0f,0f)) }
  var quality by remember { mutableStateOf(prefs.getInt("audio_quality",1).coerceIn(0,2)) }
@@ -124,7 +129,7 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
   val file=File(folder,UUID.randomUUID().toString()+".tmp")
   var candidate:PulseCapture?=null
   try {
-   val active=PulseCapture(context,file,quality,source,usePcm)
+   val active=PulseCapture(context,file,quality,source,usePcm,PulseEffects(gainDb,gateOn,gateDb,compressorOn,limiterOn))
    candidate=active
    active.start()
    pending=file; recorder=active; started=SystemClock.elapsedRealtime(); seconds=0; status="";paused=false;pausedMillis=0;peaks=emptyList();peakHold=0f;hotSamples=0;markerCount=0;telemetryFile=File(folder,file.nameWithoutExtension+".jsonl.tmp");lastFrame?.let{logFrame(it)}
@@ -220,6 +225,17 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
     TextButton(onClick={expanded=!expanded}){Text(tr("Audio settings","Audio-instellingen") + if(expanded) "  ▴" else "  ▾",color=Color(0xFFD8B4FE))}
     if(expanded){
     Row(verticalAlignment=Alignment.CenterVertically){Text(if(usePcm)"Pulse PCM / WAV" else "Classic AAC",modifier=Modifier.weight(1f));Switch(checked=usePcm,onCheckedChange={usePcm=it;prefs.edit().putBoolean("pulse_pcm",it).apply()},enabled=recorder==null && countdown==0)}
+    if(usePcm){
+     val editable=recorder==null && countdown==0
+     Text(tr("Voice processing","Stemverwerking"),color=Color(0xFFD8B4FE),style=MaterialTheme.typography.titleMedium)
+     Text(tr("Digital gain","Digitale versterking")+"  %+.1f dB".format(gainDb))
+     Slider(value=gainDb,onValueChange={gainDb=it;prefs.edit().putFloat("pulse_gain",it).apply()},valueRange=-12f..12f,enabled=editable)
+     Row(verticalAlignment=Alignment.CenterVertically){Text(tr("Noise gate","Noise gate"),modifier=Modifier.weight(1f));Switch(checked=gateOn,onCheckedChange={gateOn=it;prefs.edit().putBoolean("pulse_gate_on",it).apply()},enabled=editable)}
+     if(gateOn){Text(tr("Gate threshold","Gate-drempel")+"  %.0f dBFS".format(gateDb));Slider(value=gateDb,onValueChange={gateDb=it;prefs.edit().putFloat("pulse_gate",it).apply()},valueRange=-60f..-25f,enabled=editable)}
+     Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(tr("Compressor","Compressor"));Text("-18 dBFS • 3:1",style=MaterialTheme.typography.bodySmall)};Switch(checked=compressorOn,onCheckedChange={compressorOn=it;prefs.edit().putBoolean("pulse_comp_on",it).apply()},enabled=editable)}
+     Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(tr("Peak limiter","Piekbegrenzer"));Text("-1 dBFS",style=MaterialTheme.typography.bodySmall)};Switch(checked=limiterOn,onCheckedChange={limiterOn=it;prefs.edit().putBoolean("pulse_limit_on",it).apply()},enabled=editable)}
+     Text(tr("Effects are applied to the saved WAV. Use microphone check before recording.","Effecten worden toegepast op de opgeslagen WAV. Test de microfoon voor de opname."),style=MaterialTheme.typography.bodySmall)
+    }
     Text(if(usePcm)tr("Lossless mono • 16 bit • 44.1 kHz","Lossless mono • 16 bit • 44,1 kHz")else tr("Compressed audio","Gecomprimeerde audio"),style=MaterialTheme.typography.bodySmall)
     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
      listOf("64k / 22kHz","128k / 44kHz","192k / 44kHz").forEachIndexed{i,v->FilterChip(selected=quality==i,onClick={quality=i;prefs.edit().putInt("audio_quality",i).apply()},enabled=recorder==null && countdown==0,label={Text(v)})}
@@ -373,7 +389,7 @@ private fun BoothArt(name:String,modifier:Modifier) {
 }
 
 /** PCM capture on a dedicated worker; legacy AAC remains selectable. */
-private class PulseCapture(private val context:android.content.Context,private val file:File,private val quality:Int,private val source:Int,private val pcm:Boolean){
+private class PulseCapture(private val context:android.content.Context,private val file:File,private val quality:Int,private val source:Int,private val pcm:Boolean,private val effects:PulseEffects){
  val extension=if(pcm)".wav" else ".m4a"
  private var legacy:MediaRecorder?=null
  private var input:android.media.AudioRecord?=null
@@ -404,6 +420,7 @@ private class PulseCapture(private val context:android.content.Context,private v
     java.io.RandomAccessFile(file,"rw").use{out->
      out.seek(44)
      val samples=ShortArray(1024);val bytes=ByteArray(2048)
+     val dsp=PulseProcessor(rate,effects)
      var low=0f;var mid=0f
      val lowAlpha=(1-kotlin.math.exp(-2*kotlin.math.PI*250/rate)).toFloat()
      val midAlpha=(1-kotlin.math.exp(-2*kotlin.math.PI*2500/rate)).toFloat()
@@ -413,7 +430,7 @@ private class PulseCapture(private val context:android.content.Context,private v
       if(paused){peak=0;bands=floatArrayOf(0f,0f,0f);continue}
       var p=0;var l=0f;var m=0f;var h=0f
       for(i in 0 until n){
-       val v=samples[i].toInt();p=maxOf(p,kotlin.math.abs(v));bytes[i*2]=v.toByte();bytes[i*2+1]=(v shr 8).toByte()
+       val v=dsp.process(samples[i]);p=maxOf(p,kotlin.math.abs(v));bytes[i*2]=v.toByte();bytes[i*2+1]=(v shr 8).toByte()
        val x=v/32768f;low+=lowAlpha*(x-low);mid+=midAlpha*(x-mid)
        l+=low*low;m+=(mid-low)*(mid-low);h+=(x-mid)*(x-mid)
       }
@@ -433,4 +450,43 @@ private class PulseCapture(private val context:android.content.Context,private v
  fun resume(){legacy?.resume();paused=false}
  fun stop(){legacy?.let{it.stop();return};running=false;runCatching{input?.stop()};worker?.join(2000);check(worker?.isAlive!=true);failure?.let{throw IllegalStateException("PCM capture failed",it)};check(file.length()>44)}
  fun release(){running=false;runCatching{input?.stop()};runCatching{worker?.join(2000)};runCatching{input?.release()};runCatching{legacy?.release()}}
+}
+
+private data class PulseEffects(val gainDb:Float,val gate:Boolean,val gateDb:Float,val compressor:Boolean,val limiter:Boolean)
+
+/** Stateful mono PCM processing. No allocations in the per-sample path. */
+private class PulseProcessor(rate:Int,private val config:PulseEffects){
+ private fun linear(db:Float)=kotlin.math.exp(kotlin.math.ln(10.0)*db.toDouble()/20).toFloat()
+ private fun coefficient(ms:Double)=kotlin.math.exp(-1.0/(rate*ms/1000)).toFloat()
+ private val gain=linear(config.gainDb)
+ private val gateThreshold=linear(config.gateDb)
+ private val compThreshold=linear(-18f)
+ private val ceiling=linear(-1f)
+ private val attack=coefficient(5.0)
+ private val release=coefficient(100.0)
+ private val gateAttack=coefficient(3.0)
+ private val gateRelease=coefficient(150.0)
+ private var envelope=0f
+ private var gateGain=if(config.gate)0f else 1f
+ private var compGain=1f
+ fun process(sample:Short):Int{
+  var x=sample/32768f*gain
+  val level=kotlin.math.abs(x)
+  val ec=if(level>envelope)attack else release
+  envelope=ec*envelope+(1-ec)*level
+  if(config.gate){
+   val target=if(envelope>=gateThreshold)1f else 0f
+   val c=if(target>gateGain)gateAttack else gateRelease
+   gateGain=c*gateGain+(1-c)*target
+   x*=gateGain
+  }
+  if(config.compressor){
+   val target=if(envelope>compThreshold)kotlin.math.exp(kotlin.math.ln((compThreshold/envelope).toDouble())*(2.0/3.0)).toFloat() else 1f
+   val c=if(target<compGain)attack else release
+   compGain=c*compGain+(1-c)*target
+   x*=compGain
+  }
+  if(config.limiter)x=x.coerceIn(-ceiling,ceiling)
+  return (x*32768f).toInt().coerceIn(-32768,32767)
+ }
 }
