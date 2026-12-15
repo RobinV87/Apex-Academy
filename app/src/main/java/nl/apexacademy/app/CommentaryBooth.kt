@@ -54,6 +54,15 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
  var revision by remember { mutableStateOf(0) }
  val tiers=listOf("Rookie","Pro","Expert")
  var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(initialTab) }
+ var quality by remember { mutableStateOf(prefs.getInt("audio_quality",1).coerceIn(0,2)) }
+ var source by remember { mutableStateOf(prefs.getInt("audio_source",0).coerceIn(0,1)) }
+ var preRoll by remember { mutableStateOf(prefs.getInt("audio_countdown",3)) }
+ var testing by remember { mutableStateOf(false) }
+ var markerCount by remember { mutableStateOf(0) }
+ var peakHold by remember { mutableStateOf(0f) }
+ var hotSamples by remember { mutableStateOf(0) }
+ var discardConfirm by remember { mutableStateOf(false) }
+ var sessionName by remember { mutableStateOf("") }
  var amplitude by remember { mutableStateOf(0f) }
  var paused by remember { mutableStateOf(false) }
  var pauseAt by remember { mutableStateOf(0L) }
@@ -63,7 +72,7 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
  var lastFrame by remember { mutableStateOf<org.json.JSONObject?>(null) }
  fun audioMillis()=( (if(paused)pauseAt else SystemClock.elapsedRealtime())-started-pausedMillis).coerceAtLeast(0L)
  fun logFrame(frame:org.json.JSONObject){
-  if(recorder==null)return
+  if(recorder==null || testing)return
   runCatching{telemetryFile?.appendText(org.json.JSONObject(frame.toString()).put("audioMs",audioMillis()).toString()+"\n")}
  }
  fun togglePause(){
@@ -96,15 +105,15 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
   val ok=runCatching { active.stop() }.isSuccess
   runCatching { active.release() }
   recorder=null; pending=null; telemetryFile=null; paused=false
-  if(save && ok && file!=null && file.length()>0) {
+  if(save && !testing && ok && file!=null && file.length()>0) {
    val target=File(folder,file.nameWithoutExtension+".m4a")
    if(file.renameTo(target)) {
     sidecar?.renameTo(File(folder,target.nameWithoutExtension+".jsonl"))
-    prefs.edit().putInt(target.name+"_assignment",assignment).putInt(target.name+"_tier",tier).putLong(target.name+"_seconds",seconds).putInt(target.name+"_studio_tab",tab).apply()
+    prefs.edit().putInt(target.name+"_assignment",assignment).putInt(target.name+"_tier",tier).putLong(target.name+"_seconds",seconds).putInt(target.name+"_studio_tab",tab).putString(target.name+"_title",sessionName.trim()).putInt(target.name+"_markers",markerCount).putInt(target.name+"_hot_samples",hotSamples).apply()
     files=library(); if(tab==0){selected=target;tab=1}
     status=tr("Recording saved","Opname opgeslagen")
    } else { file.delete(); sidecar?.delete(); status=tr("Could not save recording","Opname opslaan mislukt") }
-  } else { file?.delete(); sidecar?.delete(); if(save) status=tr("Recording too short or unavailable","Opname te kort of niet beschikbaar") }
+  } else { file?.delete(); sidecar?.delete(); if(save && !testing) status=tr("Recording too short or unavailable","Opname te kort of niet beschikbaar") }
  }
  fun start() {
   if(recorder!=null) return
@@ -115,27 +124,27 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
    @Suppress("DEPRECATION")
    val active=if(Build.VERSION.SDK_INT>=31) MediaRecorder(context) else MediaRecorder()
    candidate=active
-   active.setAudioSource(MediaRecorder.AudioSource.MIC)
+   active.setAudioSource(if(source==1)MediaRecorder.AudioSource.VOICE_RECOGNITION else MediaRecorder.AudioSource.MIC)
    active.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
    active.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-   active.setAudioEncodingBitRate(128000)
-   active.setAudioSamplingRate(44100)
+   active.setAudioEncodingBitRate(listOf(64000,128000,192000)[quality])
+   active.setAudioSamplingRate(if(quality==0)22050 else 44100)
    active.setOutputFile(file.absolutePath)
    active.prepare(); active.start()
-   pending=file; recorder=active; started=SystemClock.elapsedRealtime(); seconds=0; status="";paused=false;pausedMillis=0;peaks=emptyList();telemetryFile=File(folder,file.nameWithoutExtension+".jsonl.tmp");lastFrame?.let{logFrame(it)}
+   pending=file; recorder=active; started=SystemClock.elapsedRealtime(); seconds=0; status="";paused=false;pausedMillis=0;peaks=emptyList();peakHold=0f;hotSamples=0;markerCount=0;telemetryFile=File(folder,file.nameWithoutExtension+".jsonl.tmp");lastFrame?.let{logFrame(it)}
   } catch(e:Exception) {
    runCatching { candidate?.release() }; file.delete()
    status=tr("Microphone unavailable. Check permissions or other apps.","Microfoon niet beschikbaar. Controleer rechten of andere apps.")
   }
  }
  val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-  if(granted) countdown=3 else status=tr("Microphone permission is needed to record.","Microfoontoegang is nodig om op te nemen.")
+  if(granted) {if(preRoll==0)start() else countdown=preRoll} else status=tr("Microphone permission is needed to record.","Microfoontoegang is nodig om op te nemen.")
  }
  LaunchedEffect(countdown) {
   if(countdown>0) { delay(1000); if(countdown==1) { countdown=0; start() } else countdown-- }
  }
  LaunchedEffect(recorder) {
-  while(recorder!=null) { seconds=audioMillis()/1000; amplitude=if(paused)0f else runCatching { (recorder?.maxAmplitude ?: 0)/32767f }.getOrDefault(0f); if(!paused)peaks=(peaks+amplitude).takeLast(60); delay(100) }
+  while(recorder!=null) { seconds=audioMillis()/1000; amplitude=if(paused)0f else runCatching { (recorder?.maxAmplitude ?: 0)/32767f }.getOrDefault(0f); if(!paused){peaks=(peaks+amplitude).takeLast(100);peakHold=maxOf(peakHold,amplitude);if(amplitude>.95f)hotSamples++}; delay(100) }
  }
  DisposableEffect(Unit) {
   onDispose { finish(true); stopPlayback() }
@@ -158,32 +167,44 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
   Text("APEX / BROADCAST STUDIO",color=accent,style=MaterialTheme.typography.titleLarge)
   Text(tr("Live timing • Producer desk • Offline simulation","Live timing • Regie • Offline simulatie"),style=MaterialTheme.typography.bodySmall)
   Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=panel,contentColor=Color.White)){
-   Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-     Column(Modifier.weight(1f)){
-      Text(if(recorder!=null) "● ON AIR" else if(countdown>0) tr("GET READY","MAAK JE KLAAR") else tr("MIC READY","MIC GEREED"),color=if(recorder!=null)accent else Color(0xFF55D98B))
-      Text(if(countdown>0)countdown.toString() else "%02d:%02d".format(seconds/60,seconds%60))
-     }
-     Button(onClick={
-      if(recorder!=null)finish(true)
-      else if(countdown>0)countdown=0
-      else if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)countdown=3
-      else permission.launch(Manifest.permission.RECORD_AUDIO)
-     },colors=ButtonDefaults.buttonColors(containerColor=accent,contentColor=Color.White)){
-      Text(if(recorder!=null)tr("Stop & save","Stop en sla op") else if(countdown>0)tr("Cancel","Annuleer") else tr("● Record","● Opnemen"))
-     }
+   Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+     Text("APEX AUDIO / CH 01",color=accent,style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f))
+     Text(if(testing && recorder!=null)"MIC CHECK" else if(paused)"PAUSED" else if(recorder!=null)"● ON AIR" else "STANDBY",color=if(recorder!=null)accent else Color(0xFF55D98B))
     }
-    LinearProgressIndicator(progress={if(recorder!=null)amplitude.coerceIn(0f,1f)else 0f},modifier=Modifier.fillMaxWidth(),color=accent)
-    if(recorder!=null){
-     androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(32.dp)){
-      val step=size.width/60
-      peaks.forEachIndexed{i,v->drawLine(if(v>.95f)Color(0xFFFFB34F)else accent,androidx.compose.ui.geometry.Offset(i*step,size.height*(.5f-v*.5f)),androidx.compose.ui.geometry.Offset(i*step,size.height*(.5f+v*.5f)),strokeWidth=step*.65f)}
-     }
-     Text(if(amplitude>.95f)tr("Peak warning","Piekniveau waarschuwing") else if(paused)tr("Recording paused","Opname gepauzeerd") else tr("Peak level ","Piekniveau ")+ "%.1f dBFS".format(20*kotlin.math.log10(amplitude.coerceAtLeast(.0001f).toDouble())),style=MaterialTheme.typography.bodySmall)
-     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-      OutlinedButton(onClick={togglePause()},enabled=Build.VERSION.SDK_INT>=24){Text(if(paused)tr("Resume","Hervat")else tr("Pause","Pauze"))}
-      OutlinedButton(onClick={logFrame(org.json.JSONObject().put("marker","manual"))}){Text(tr("Mark moment","Markeer moment"))}
-     }
+    Text(if(countdown>0)countdown.toString() else "%02d:%02d".format(seconds/60,seconds%60),style=MaterialTheme.typography.displayMedium)
+    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(80.dp).background(Color(0xFF0B1017))){
+     val step=size.width/100
+     for(i in 0..4)drawLine(Color(0xFF303640),androidx.compose.ui.geometry.Offset(0f,size.height*i/4),androidx.compose.ui.geometry.Offset(size.width,size.height*i/4))
+     peaks.forEachIndexed{i,v->drawLine(if(v>.95f)Color(0xFFFFB34F)else accent,androidx.compose.ui.geometry.Offset(i*step,size.height*(.5f-v*.48f)),androidx.compose.ui.geometry.Offset(i*step,size.height*(.5f+v*.48f)),strokeWidth=step*.7f)}
+    }
+    val db=20*kotlin.math.log10(amplitude.coerceAtLeast(.001f).toDouble())
+    Row(horizontalArrangement=Arrangement.spacedBy(2.dp)){
+     repeat(30){i->Box(Modifier.weight(1f).height(16.dp).background(if(db>=-60+i*2)if(i>=28)accent else if(i>=23)Color(0xFFFFB34F)else Color(0xFF55D98B) else Color(0xFF303640)))}
+    }
+    Text("%.1f dBFS  •  ".format(db)+tr("Peak ","Piek ")+"%.1f dBFS".format(20*kotlin.math.log10(peakHold.coerceAtLeast(.001f).toDouble()))+"  •  "+tr("Markers ","Markeringen ")+markerCount,style=MaterialTheme.typography.bodySmall)
+    if(amplitude>.95f)Text(tr("INPUT HOT: move away from microphone","INGANG TE HARD: neem afstand van microfoon"),color=Color(0xFFFFB34F))
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+     Button(onClick={
+      if(recorder!=null){finish(!testing);testing=false}
+      else if(countdown>0){countdown=0;testing=false}
+      else{testing=false;if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED){if(preRoll==0)start()else countdown=preRoll}else permission.launch(Manifest.permission.RECORD_AUDIO)}
+     },colors=ButtonDefaults.buttonColors(containerColor=accent,contentColor=Color.White)){Text(if(recorder!=null)if(testing)"STOP TEST" else "■ SAVE" else if(countdown>0)"CANCEL" else "● REC")}
+     OutlinedButton(onClick={togglePause()},enabled=recorder!=null && !testing && Build.VERSION.SDK_INT>=24){Text(if(paused)"RESUME" else "PAUSE")}
+     OutlinedButton(onClick={markerCount++;logFrame(org.json.JSONObject().put("marker","manual"))},enabled=recorder!=null && !testing && !paused){Text("MARK")}
+     OutlinedButton(onClick={discardConfirm=true},enabled=recorder!=null && !testing){Text("DISCARD")}
+    }
+    OutlinedButton(onClick={testing=true;if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)start()else permission.launch(Manifest.permission.RECORD_AUDIO)},enabled=recorder==null && countdown==0){Text(tr("Microphone check","Microfoontest"))}
+    OutlinedTextField(value=sessionName,onValueChange={sessionName=it},enabled=recorder==null && countdown==0,label={Text(tr("Session title","Sessietitel"))},singleLine=true,modifier=Modifier.fillMaxWidth())
+    Text(tr("Recording configuration","Opnameconfiguratie"),style=MaterialTheme.typography.titleMedium)
+    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+     listOf("64k / 22kHz","128k / 44kHz","192k / 44kHz").forEachIndexed{i,v->FilterChip(selected=quality==i,onClick={quality=i;prefs.edit().putInt("audio_quality",i).apply()},enabled=recorder==null && countdown==0,label={Text(v)})}
+    }
+    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+     listOf(tr("Default mic","Standaardmicrofoon"),tr("Voice recognition input","Spraakherkenningsingang")).forEachIndexed{i,v->FilterChip(selected=source==i,onClick={source=i;prefs.edit().putInt("audio_source",i).apply()},enabled=recorder==null && countdown==0,label={Text(v)})}
+    }
+    Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+     listOf(0,3,5).forEach{n->FilterChip(selected=preRoll==n,onClick={preRoll=n;prefs.edit().putInt("audio_countdown",n).apply()},enabled=recorder==null && countdown==0,label={Text(if(n==0)"Instant" else "$n s")})}
     }
     if(status.isNotBlank())Text(status,style=MaterialTheme.typography.bodySmall)
    }
@@ -225,7 +246,7 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
    Button(onClick={
     if(recorder!=null) finish(true)
     else if(countdown>0) countdown=0
-    else if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) countdown=3
+    else if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) {if(preRoll==0)start() else countdown=preRoll}
     else permission.launch(Manifest.permission.RECORD_AUDIO)
    },modifier=Modifier.fillMaxWidth().height(54.dp),colors=ButtonDefaults.buttonColors(containerColor=accent,contentColor=Color.White)) { Text(if(recorder!=null) tr("■ Stop and save","■ Stop en sla op") else if(countdown>0) tr("Cancel countdown","Annuleer aftellen") else tr("● Start recording","● Start opname")) }
    if(recorder!=null) OutlinedButton(onClick={finish(false)}) { Text(tr("Discard recording","Verwijder opname")) }
@@ -234,6 +255,7 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
   }
  }
  }
+ if(discardConfirm)AlertDialog(onDismissRequest={discardConfirm=false},title={Text(tr("Discard broadcast?","Uitzending verwijderen?"))},confirmButton={TextButton(onClick={finish(false);discardConfirm=false}){Text(tr("Discard","Verwijder"))}},dismissButton={TextButton(onClick={discardConfirm=false}){Text(tr("Cancel","Annuleer"))}})
  if(status.isNotBlank()) Text(status)
  if(tab==2) {
   Text(tr("Studio progress","Studiovoortgang"),style=MaterialTheme.typography.titleLarge)
@@ -259,6 +281,7 @@ internal fun CommentaryBooth(dutch:Boolean,initialTab:Int=3) {
     Text(tiers.getOrElse(prefs.getInt(file.name+"_tier",0)){tiers[0]})
     var favourite by remember(file.name) { mutableStateOf(prefs.getBoolean(file.name+"_favourite",false)) }
     TextButton(onClick={favourite=!favourite;prefs.edit().putBoolean(file.name+"_favourite",favourite).apply();revision++}) { Text(if(favourite) tr("★ Portfolio favourite","★ Portfoliofavoriet") else tr("☆ Add to portfolio","☆ Voeg toe aan portfolio")) }
+    prefs.getString(file.name+"_title","")?.takeIf{it.isNotBlank()}?.let{Text(it,style=MaterialTheme.typography.titleMedium)}
     if(File(folder,file.nameWithoutExtension+".jsonl").exists())Text(tr("Race telemetry attached","Racetelemetrie bijgevoegd"),color=accent)
     Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(file.lastModified())))
     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
