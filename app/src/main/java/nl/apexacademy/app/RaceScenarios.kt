@@ -400,6 +400,32 @@ private fun physicsTrack(w:Float,h:Float,circuit:CircuitSpec):Path {
   close()
  }
 }
+// Hand-tuned schematic pit profiles; not surveyed circuit coordinates.
+private data class PitProfile(val entry:Double,val exit:Double,val side:Float,val offset:Float,val limit:Double)
+private fun pitProfile(c:CircuitSpec)=when(c.name){
+ "Monza"->PitProfile(.925,.065,1f,.027f,80.0)
+ "Spa-Francorchamps"->PitProfile(.955,.055,-1f,.032f,80.0)
+ "Silverstone"->PitProfile(.94,.07,1f,.031f,80.0)
+ "Suzuka"->PitProfile(.94,.065,-1f,.028f,80.0)
+ "Monaco"->PitProfile(.94,.085,1f,.032f,60.0)
+ else->PitProfile(.94,.055,1f,.03f,80.0)
+}
+private fun pitGeometry(m:PathMeasure,c:CircuitSpec,scale:Float):Path{
+ val profile=pitProfile(c)
+ val span=1-profile.entry+profile.exit
+ return Path().apply{
+  for(i in 0..96){
+   val t=i/96.0
+   val d=((profile.entry+span*t)%1.0).toFloat()*m.length
+   val pos=m.getPosition(d)
+   val tangent=m.getTangent(d)
+   val ramp=minOf(t/.23,(1-t)/.23,1.0).coerceIn(0.0,1.0)
+   val smooth=(ramp*ramp*(3-2*ramp)).toFloat()
+   val point=pos+Offset(-tangent.y,tangent.x)*(profile.side*profile.offset*scale*smooth)
+   if(i==0)moveTo(point.x,point.y)else lineTo(point.x,point.y)
+  }
+ }
+}
 private class TrackGeometry(val length:Double,circuit:CircuitSpec) {
  private val count=1024
  private val curvature=DoubleArray(count)
@@ -427,9 +453,11 @@ private class TrackGeometry(val length:Double,circuit:CircuitSpec) {
 
 private class RaceEngine(seed:Int,private val training:Int=0,private val totalLaps:Int=3,private val weatherMode:Int=0,val circuit:CircuitSpec=circuits[0]) {
  val length=circuit.length
+ private val pit=pitProfile(circuit)
+ private val pitLength:Double=run{val m=PathMeasure();m.setPath(physicsTrack(1000f,1000f,circuit),true);val pm=PathMeasure();pm.setPath(pitGeometry(m,circuit,1000f),false);length*pm.length/m.length}
  private val geometry=TrackGeometry(length,circuit)
  private val random=kotlin.random.Random(seed)
- var cars=grid.indices.map{it to (driverDNA.getValue(grid[it].number).qualifying+grid[it].car+random.nextDouble(-8.0,8.0))}.sortedByDescending{it.second}.map{it.first}.mapIndexed { i,id -> Agent(id,-i/2*9.0,0.0,if(i%2==0)-3.0 else 3.0,if(i%2==0)-3.0 else 3.0,"GRID") }
+ var cars=grid.indices.map{it to (driverDNA.getValue(grid[it].number).qualifying+grid[it].car+random.nextDouble(-8.0,8.0))}.sortedByDescending{it.second}.map{it.first}.mapIndexed { i,id -> Agent(id,-12.0-i*8.0,0.0,if(i%2==0)-3.0 else 3.0,if(i%2==0)-3.0 else 3.0,"GRID") }
  init { cars=cars.map{it.copy(tyre=RaceTyre.values()[random.nextInt(3)])}; if(training==1) cars=cars.mapIndexed{i,a->a.copy(distance=length*.45-i*10.0,speed=42.0,lane=if(i==1)3.0 else -3.0,target=if(i==1)3.0 else -3.0)}; if(training==2) cars=cars.mapIndexed{i,a->a.copy(distance=length*.85-i*12.0,speed=48.0)} }
  private var finishCount=0
  val complete get()=cars.all{it.retired || it.finishRank>0}
@@ -588,8 +616,7 @@ private class RaceEngine(seed:Int,private val training:Int=0,private val totalLa
    if(a.recovery>0)return@map a.copy(recovery=(a.recovery-dt).coerceAtLeast(0.0),speed=0.0,action="RECOVER")
    if(a.pitRemaining>0){
     val garage=pitGarage(a.id)
-    val pitLength=length*.08
-    val speedLimit=80.0/3.6
+    val speedLimit=pit.limit/3.6
     val teammate=old.firstOrNull{it.id!=a.id && pitTeam(it.id)==pitTeam(a.id) && it.pitRemaining>0 && it.pitProgress>=garage-.0001 && it.pitService>0}
     if(control=="RED")return@map a.copy(speed=0.0,action="PIT HOLD")
     if(a.pitProgress>=garage-.0001 && a.pitService>0){
@@ -599,9 +626,9 @@ private class RaceEngine(seed:Int,private val training:Int=0,private val totalLa
     val next=(a.pitProgress+speedLimit*dt/pitLength).coerceAtMost(if(a.pitService>0)garage else 1.0)
     val blocked=old.any{it.id!=a.id && it.pitRemaining>0 && it.pitProgress>a.pitProgress && (it.pitProgress-next)*pitLength<6.0}
     if(blocked)return@map a.copy(speed=0.0,action="PIT QUEUE")
-    val exitDistance=a.pitLap*length+length*.04
+    val exitDistance=a.pitLap*length+length*pit.exit
     if(next>=1.0 && old.any{it.id!=a.id && !it.retired && it.finishRank==0 && it.pitRemaining<=0 && kotlin.math.abs(wrap(it.distance-exitDistance+length/2)-length/2)<18.0})return@map a.copy(speed=0.0,action="EXIT HOLD")
-    return@map a.copy(pitProgress=next,pitRemaining=if(next>=1.0)0.0 else 1.0,distance=if(next>=1.0)exitDistance else a.distance,speed=speedLimit,action=if(next<garage)"PIT IN" else "PIT OUT")
+    return@map a.copy(pitProgress=next,pitRemaining=if(next>=1.0)0.0 else 1.0,distance=exitDistance-length*(1-pit.entry+pit.exit)*(1-next),speed=speedLimit,action=if(next<garage)"PIT IN" else "PIT OUT")
    }
    val ahead=old.filter{it.id!=a.id && !it.retired && it.finishRank==0 && it.pitRemaining<=0 && kotlin.math.abs(it.lane-a.lane)<2.4 && gap(a,it)>0.01}.minByOrNull{gap(a,it)}
    val g=ahead?.let{gap(a,it)}?:length
@@ -690,10 +717,10 @@ private class RaceEngine(seed:Int,private val training:Int=0,private val totalLa
     val next=if(wetness.average()>=.12 || p.tyre.ordinal>=3)preferredTyre(p) else if(p.tyre==RaceTyre.HARD)RaceTyre.MEDIUM else if(totalLaps-lap>8)RaceTyre.HARD else RaceTyre.MEDIUM
     offer("exit"+p.id+"-"+p.stops,"PIT EXIT","PIT UIT",grid[p.id].name+" rejoins on fresh "+next.name.lowercase()+" tyres.",grid[p.id].name+" keert terug op nieuwe "+next.label+"-banden.","Watch the gap after the stop.","Let op het verschil na de stop.",75)
     p.copy(tyre=next,wear=0.0,damage=0.0,action="RACE")
-   }else if(training==0 && finishCount==0 && control=="GREEN" && lap+1<totalLaps && lap>=0 && prior.distance<(lap+.96)*length && p.distance>=(lap+.96)*length && p.stops<5 && (weatherMismatch(p) || p.damage>.2 || p.wear>=.55+(driverDNA.getValue(grid[p.id].number).strategy-90)*.003 || (p.stops==0 && lap+1>=totalLaps/2 && totalLaps>=6))){
+   }else if(training==0 && finishCount==0 && control=="GREEN" && lap+1<totalLaps && lap>=0 && prior.distance<(lap+pit.entry)*length && p.distance>=(lap+pit.entry)*length && p.stops<5 && (weatherMismatch(p) || p.damage>.2 || p.wear>=.55+(driverDNA.getValue(grid[p.id].number).strategy-90)*.003 || (p.stops==0 && lap+1>=totalLaps/2 && totalLaps>=6))){
     val service=2.1+random.nextDouble(0.0,1.3)+p.damage*8.0+if(random.nextDouble()<.04)random.nextDouble(2.0,5.0)else 0.0
     offer("pit"+p.id+"-"+lap,"PIT STOP","PITSTOP",grid[p.id].name+" pits after "+lap+" laps on "+p.tyre.name.lowercase()+" tyres.",grid[p.id].name+" maakt een pitstop na "+lap+" ronden op "+p.tyre.label+"-banden.","Follow the positions lost during the stop.","Volg het positieverlies tijdens de stop.",85)
-    p.copy(pitRemaining=1.0,pitProgress=0.0,pitService=service,pitServiceTotal=service,stops=p.stops+1,pitLap=lap+1,speed=80.0/3.6,action="PIT IN")
+    p.copy(pitRemaining=1.0,pitProgress=0.0,pitService=service,pitServiceTotal=service,stops=p.stops+1,pitLap=lap+1,speed=pit.limit/3.6,action="PIT IN")
    }else p
   }.sortedWith(compareBy<Agent>{if(it.finishRank>0)0 else if(it.retired)2 else 1}.thenBy{if(it.finishRank>0)it.finishRank else 0}.thenByDescending{it.distance})
   cars.take(8).forEachIndexed{i,a->if(before.indexOfFirst{it.id==a.id}>i && time>1){
@@ -822,27 +849,23 @@ private fun PhysicsRace(dutch:Boolean,mode:Int=0,onTelemetry:((org.json.JSONObje
     val m=PathMeasure();m.setPath(track,true)
     val start=m.getPosition(0f);val tangent0=m.getTangent(0f)
     val normal=Offset(-tangent0.y,tangent0.x)
-    val pitSide=normal*32.dp.toPx()
-    val pitEntry=m.getPosition(m.length*.96f)
-    val pitExit=m.getPosition(m.length*.04f)
-    val pitBox=start+pitSide
-    val approach=pitEntry+pitSide
-    val departure=pitExit+pitSide
-    val pitPath=Path().apply{moveTo(pitEntry.x,pitEntry.y);lineTo(approach.x,approach.y);lineTo(pitBox.x,pitBox.y);lineTo(departure.x,departure.y);lineTo(pitExit.x,pitExit.y)}
+    val profile=pitProfile(engine.circuit)
+    val pitPath=pitGeometry(m,engine.circuit,side)
+    val pitBox=start+normal*(profile.side*profile.offset*side)
     val pm=PathMeasure();pm.setPath(pitPath,false)
     fun pitPoint(t:Float):Offset=pm.getPosition(pm.length*t.coerceIn(0f,1f))
-    drawPath(pitPath,Color(0xFF080B10),style=Stroke(12.dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round))
-    drawPath(pitPath,Color(0xFF354D60),style=Stroke(8.dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round))
+    drawPath(pitPath,Color(0xFF080B10),style=Stroke(7.dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round))
+    drawPath(pitPath,Color(0xFF354D60),style=Stroke(4.dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round))
     drawPath(pitPath,Color(0xFF35B6CE),style=Stroke(1.dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round))
     val teamColors=listOf(0xFFFF922E,0xFF488AFF,0xFFFF4055,0xFF56DCCB,0xFF56C68C,0xFF80BFFF,0xFFFF91C8,0xFFD8D8D8,0xFFEF8D86,0xFFB4B8FF,0xFFE6C875)
     for(team in 0..10){
      val t=.25f+team*.05f
      val bay=pitPoint(t)
      val direction=pm.getTangent(pm.length*t)
-     val outward=Offset(-direction.y,direction.x).let{if(it.x*normal.x+it.y*normal.y>=0)it else it*-1f}
-     val edge=bay+outward*5.dp.toPx()
-     val back=bay+outward*15.dp.toPx()
-     val half=direction*3.dp.toPx()
+     val outward=Offset(-direction.y,direction.x).let{if((it.x*normal.x+it.y*normal.y)*profile.side>=0)it else it*-1f}
+     val edge=bay+outward*3.dp.toPx()
+     val back=bay+outward*8.dp.toPx()
+     val half=direction*2.dp.toPx()
      val garage=Path().apply{moveTo((edge-half).x,(edge-half).y);lineTo((edge+half).x,(edge+half).y);lineTo((back+half).x,(back+half).y);lineTo((back-half).x,(back-half).y);close()}
      drawPath(garage,Color(teamColors[team]))
      drawPath(garage,Color(0xFF10151B),style=Stroke(1.dp.toPx()))
@@ -854,7 +877,7 @@ private fun PhysicsRace(dutch:Boolean,mode:Int=0,onTelemetry:((org.json.JSONObje
     }
     val labelPaint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{color=android.graphics.Color.WHITE;textSize=10.sp.toPx();isFakeBoldText=true}
     drawContext.canvas.nativeCanvas.drawText("S/F",start.x+7.dp.toPx(),start.y-7.dp.toPx(),labelPaint)
-    drawContext.canvas.nativeCanvas.drawText("PIT LANE",pitBox.x+normal.x*23.dp.toPx(),pitBox.y+normal.y*23.dp.toPx(),labelPaint)
+    drawContext.canvas.nativeCanvas.drawText("PIT LANE",pitBox.x+normal.x*profile.side*12.dp.toPx(),pitBox.y+normal.y*profile.side*12.dp.toPx(),labelPaint)
     cars.asReversed().forEach{a->
      if(a.retired || a.finishRank>0)return@forEach
      val dist=(((a.distance%engine.length+engine.length)%engine.length)/engine.length).toFloat()*m.length
