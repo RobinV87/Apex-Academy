@@ -525,11 +525,20 @@ private class RaceEngine(seed:Int,private val training:Int=0,private val totalLa
  var cornerIncidents=0
   private set
  val incidentLog=mutableListOf<String>()
+ val diagnosticEvents=mutableListOf<org.json.JSONObject>()
+ var diagnosticsEnabled=false
  private fun incident(a:Agent,reason:String,nl:String,severity:Double):Agent {
   val damage=(a.damage+severity).coerceAtMost(1.0)
   val retired=damage>=.8
   val name=grid[a.id].name
   val message=name+": "+reason+if(retired) " • retired" else " • recovering"
+  if(diagnosticsEnabled)diagnosticEvents.add(org.json.JSONObject().apply{
+   put("time",time);put("driver",grid[a.id].number);put("reason",reason);put("severity",severity)
+   put("distance",wrap(a.distance));put("lap",kotlin.math.floor(a.distance/length).toInt()+1)
+   put("speedKmh",a.speed*3.6);put("curvature",geometry.bend(a.distance));put("lane",a.lane)
+   put("tyre",a.tyre.name);put("wear",a.wear);put("water",water(a.distance));put("flag",controlFlag)
+   put("nominalLimitKmh",limit(a.distance,a.lane,a.tyre.surface(water(a.distance))*(1-a.wear*.35))*3.6)
+  })
   totalIncidents++
   if(message.contains("cornering"))cornerIncidents++
   incidentLog.add("${time.toInt()}s • $message • severity ${severity}")
@@ -1156,7 +1165,7 @@ private val carDNA=mapOf(
 77 to CarDNA(0.960,0.980,0.970,1.040)
 )
 
-private data class LabResult(val circuit:String,val weather:Int,val seed:Int,val complete:Boolean,val finished:Int,val retired:Int,val incidents:Int,val corners:Int,val fastest:Double,val stops:Int,val violations:Int,val seconds:Double)
+private data class LabResult(val circuit:String,val weather:Int,val seed:Int,val complete:Boolean,val finished:Int,val retired:Int,val incidents:Int,val corners:Int,val fastest:Double,val stops:Int,val violations:Int,val seconds:Double,val events:List<org.json.JSONObject>,val pitWarnings:Int,val bins:List<Double>)
 @Composable
 private fun SimulationLab(dutch:Boolean){
  fun tr(en:String,nl:String)=if(dutch)nl else en
@@ -1167,6 +1176,10 @@ private fun SimulationLab(dutch:Boolean){
  var seeds by rememberSaveable{mutableStateOf(1)}
  var results by remember{mutableStateOf(emptyList<LabResult>())}
  var error by remember{mutableStateOf<String?>(null)}
+ val context=androidx.compose.ui.platform.LocalContext.current
+ val export=androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json")){uri->
+  if(uri!=null){val snapshot=results;scope.launch{try{withContext(Dispatchers.IO){context.contentResolver.openOutputStream(uri)?.use{it.write(labReport(snapshot).toString(2).toByteArray(Charsets.UTF_8))}?:throw java.io.IOException("Cannot open report")}}catch(e:Exception){error=e.message}}}
+ }
  val total=circuits.size*seeds*(if(allWeather)3 else 1)
  Text("APEX SIM LAB",color=Color(0xFF35B6CE),fontWeight=FontWeight.Bold,fontSize=24.sp)
  Text(tr("Deterministic three-lap races • actual race engine • fixed 30 Hz","Reproduceerbare races van drie ronden • echte race-engine • 30 Hz"))
@@ -1186,6 +1199,11 @@ private fun SimulationLab(dutch:Boolean){
      for(c in circuits)for(w in weather)for(seed in 1..count){
       val result=withContext(Dispatchers.Default){
        val e=RaceEngine(seed,0,3,w,c)
+       e.diagnosticsEnabled=true
+       val bins=DoubleArray(100)
+       val stalled=mutableMapOf<Int,Int>()
+       val warned=mutableSetOf<Int>()
+       var pitWarnings=0
        var violations=0
        var ticks=0
        while(!e.complete && e.time<1800 && ticks<54000){
@@ -1194,12 +1212,17 @@ private fun SimulationLab(dutch:Boolean){
         e.tick(1.0/30.0);ticks++
         for(a in e.cars){
          val prior=previous.getValue(a.id)
+         if(a.pitRemaining>0 && prior.pitRemaining>0 && kotlin.math.abs(a.pitProgress-prior.pitProgress)<.000001 && e.controlFlag=="GREEN"){
+          val n=(stalled[a.id]?:0)+1;stalled[a.id]=n
+          if(n>=900 && warned.add(a.id))pitWarnings++
+         }else{stalled.remove(a.id);warned.remove(a.id)}
+         if(a.pitRemaining<=0 && !a.retired && a.finishRank==0){val b=(((a.distance%e.length+e.length)%e.length)/e.length*100).toInt().coerceIn(0,99);bins[b]=maxOf(bins[b],a.speed*3.6)}
          if(!a.distance.isFinite() || !a.speed.isFinite() || a.speed<0 || a.distance<prior.distance-.1 || a.wear !in 0.0..1.0)violations++
         }
        }
        val ranks=e.cars.map{it.finishRank}.filter{it>0}
        if(ranks.sorted()!=(1..ranks.size).toList())violations++
-       LabResult(c.name,w,seed,e.complete,ranks.size,e.cars.count{it.retired},e.totalIncidents,e.cornerIncidents,e.fastestLap,e.cars.sumOf{it.stops},violations,e.time)
+       LabResult(c.name,w,seed,e.complete,ranks.size,e.cars.count{it.retired},e.totalIncidents,e.cornerIncidents,e.fastestLap,e.cars.sumOf{it.stops},violations,e.time,e.diagnosticEvents.toList(),pitWarnings,bins.toList())
       }
       results=results+result
      }
@@ -1214,6 +1237,8 @@ private fun SimulationLab(dutch:Boolean){
  Text("${results.size} / $total")
  error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
  if(results.isNotEmpty()){
+  OutlinedButton(onClick={export.launch("apex-simulation-report.json")}){Text(tr("Export JSON report","Exporteer JSON-rapport"))}
+  Text(tr("Pit stall warnings","Pitstraat blokkades")+": "+results.sumOf{it.pitWarnings})
   Text(tr("Completed races","Voltooide races")+": ${results.count{it.complete}} / ${results.size}")
   Text(tr("Finished drivers","Gefinishte coureurs")+": ${results.sumOf{it.finished}} / ${results.size*grid.size}")
   Text(tr("Incidents","Incidenten")+": ${results.sumOf{it.incidents}} • "+tr("Cornering","Bochten")+": ${results.sumOf{it.corners}}")
@@ -1222,7 +1247,23 @@ private fun SimulationLab(dutch:Boolean){
    HorizontalDivider()
    Text(r.circuit+" • "+listOf(tr("Dry","Droog"),tr("Changing","Wisselend"),tr("Wet","Nat"))[r.weather]+" • seed "+r.seed,fontWeight=FontWeight.Bold)
    Text("FIN ${r.finished} / DNF ${r.retired} • INC ${r.incidents} • COR ${r.corners} • PIT ${r.stops}",fontSize=12.sp)
+   if(r.events.isNotEmpty()){
+    val hotspots=r.events.groupingBy{(it.optDouble("distance",0.0)/50).toInt()*50}.eachCount().entries.sortedByDescending{it.value}.take(3)
+    Text(tr("Hotspots","Probleemzones")+": "+hotspots.joinToString{ "${it.key}m (${it.value})" },fontSize=12.sp)
+   }
    Text("FL "+lapTime(r.fastest)+" • "+(if(r.complete)tr("Complete","Voltooid")else tr("TIMEOUT","TIJDSLIMIET"))+" • ${r.violations} "+tr("violations","fouten"),fontSize=12.sp)
   }
  }
+}
+
+private fun labReport(results:List<LabResult>)=org.json.JSONObject().apply{
+ put("schema",1);put("physicsHz",30);put("laps",3)
+ put("notes","Distance is measured from the schematic circuit start; nominal corner limit excludes driver and car modifiers. Speed bins are observed maxima, not target speeds. Pit stall warnings are not confirmed deadlocks.")
+ put("races",org.json.JSONArray().apply{for(r in results)put(org.json.JSONObject().apply{
+  put("circuit",r.circuit);put("weather",r.weather);put("seed",r.seed);put("complete",r.complete)
+  put("finished",r.finished);put("retired",r.retired);put("incidents",r.incidents);put("cornerIncidents",r.corners)
+  put("fastestLapSeconds",if(r.fastest.isFinite())r.fastest else org.json.JSONObject.NULL)
+  put("stops",r.stops);put("violations",r.violations);put("seconds",r.seconds);put("pitStallWarnings",r.pitWarnings)
+  put("incidentEvents",org.json.JSONArray(r.events));put("maxSpeedKmhByTrackPercent",org.json.JSONArray(r.bins))
+ })})
 }
