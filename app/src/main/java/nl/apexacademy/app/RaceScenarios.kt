@@ -572,6 +572,8 @@ private class RaceEngine(seed:Int,private val training:Int=0,private val totalLa
      val elapsed=at-lapStart
      t.lastLap=elapsed
      if(t.valid){
+      val recent=strategy.getValue(a.id).pace
+      recent.add(elapsed);if(recent.size>5)recent.removeAt(0)
       t.bestLap=minOf(t.bestLap,elapsed)
       if(elapsed<fastestLap){
        fastestLap=elapsed;fastestDriver=a.id
@@ -590,6 +592,51 @@ private class RaceEngine(seed:Int,private val training:Int=0,private val totalLa
   if(time-(reported[key]?:-100.0)<45)return
   pending[key]=Broadcast(key,title,titleNl,en,nl,tipEn,tipNl,time,score.coerceIn(0,100))
  }
+ data class Strategy(var tyreStart:Double=0.0,var pitStart:Double?=null,var entryRank:Int=0,var pitTime:Double=0.0,var lostPositions:Int=0,var lastStopLap:Int=-1,var predictedRank:Int=0,val pace:MutableList<Double> = mutableListOf())
+ val strategy=grid.indices.associateWith{Strategy()}
+ private var nextStrategy=0.0
+ private fun strategicAnalysis(old:List<Agent>){
+  for((rank,a) in cars.withIndex()){
+   val previous=old.first{it.id==a.id}
+   val st=strategy.getValue(a.id)
+   if(previous.pitRemaining<=0 && a.pitRemaining>0){
+    st.pitStart=time;st.entryRank=old.indexOfFirst{it.id==a.id}+1
+   }
+   if(previous.pitRemaining>0 && a.pitRemaining<=0){
+    st.pitTime=time-(st.pitStart?:time);st.pitStart=null
+    st.tyreStart=a.distance;st.lostPositions=rank+1-st.entryRank;st.lastStopLap=(a.distance/length).toInt()
+    val msg=grid[a.id].name+" • pit lane "+fmt(st.pitTime)+"s • positions lost "+st.lostPositions
+    offer("pitstats-"+a.id+"-"+a.stops,"PIT WALL","PITMUUR",msg,grid[a.id].name+" • pitstraat "+fmt(st.pitTime)+"s • verloren plaatsen "+st.lostPositions,"Compare the pit loss with rivals.","Vergelijk het tijdverlies met rivalen.",78)
+   }
+  }
+  if(time<nextStrategy)return
+  nextStrategy=time+10
+  if(controlFlag!="GREEN" || finishCount>0)return
+  for((rank,a) in cars.withIndex()){
+   if(a.retired || a.finishRank>0 || a.pitRemaining>0)continue
+   val st=strategy.getValue(a.id)
+   val pace=st.pace.takeLast(3).average()
+   if(!pace.isFinite())continue
+   val loss=pitLength/(pit.limit/3.6)+2.8-(1-pit.entry+pit.exit)*pace
+   val projected=a.distance-loss.coerceAtLeast(0.0)*length/pace
+   st.predictedRank=1+cars.count{it.id!=a.id && !it.retired && it.distance>projected}
+   val lap=(a.distance/length).toInt()
+   if(a.wear>.45 && lap>0)offer("window-"+a.id+"-"+lap,"PIT WINDOW","PITVENSTER",grid[a.id].name+" could rejoin near P"+st.predictedRank+" after a stop.",grid[a.id].name+" kan na een stop rond P"+st.predictedRank+" terugkeren.","This is a projection, not a confirmed result.","Dit is een voorspelling, geen bevestigde uitslag.",62)
+   if(rank==0)continue
+   val b=cars[rank-1];val bs=strategy.getValue(b.id)
+   if(b.retired || b.pitRemaining>0 || b.finishRank>0)continue
+   val rivalPace=bs.pace.takeLast(3).average()
+   if(!rivalPace.isFinite() || st.pace.size<2 || bs.pace.size<2)continue
+   val gain=rivalPace-pace
+   val gapSeconds=interval(a,b).removePrefix("+").toDoubleOrNull()?:continue
+   if(gain>.25 && gapSeconds in .5..12.0){
+    val catchLaps=kotlin.math.ceil(gapSeconds/gain).toInt()
+    if(catchLaps<=6)offer("catch-"+a.id+"-"+b.id+"-"+lap,"CLOSING GAP","GAT WORDT KLEINER",grid[a.id].name+" gains "+fmt(gain)+"s/lap on "+grid[b.id].name+"; possible catch in "+catchLaps+" laps.",grid[a.id].name+" wint "+fmt(gain)+"s/ronde op "+grid[b.id].name+"; mogelijk binnen "+catchLaps+" ronden.","Compare recent pace; traffic may change the outcome.","Vergelijk het tempo; verkeer kan de uitkomst veranderen.",70)
+    if(st.lastStopLap>=0 && lap-st.lastStopLap<=3 && a.stops>b.stops && gapSeconds<loss)offer("undercut-"+a.id+"-"+b.id+"-"+a.stops,"UNDERCUT THREAT","UNDERCUT DREIGING",grid[a.id].name+" is gaining on fresher tyres; "+grid[b.id].name+" may lose position after boxing.",grid[a.id].name+" wint tijd op versere banden; "+grid[b.id].name+" kan een positie verliezen na de pitstop.","Watch the rival's pit exit.","Let op de pituitgang van de rivaal.",82)
+   }
+  }
+ }
+ private fun fmt(value:Double)="%.1f".format(java.util.Locale.US,value)
  private fun analyse(){
   if(time<nextSample)return
   nextSample=time+1.0
@@ -802,6 +849,7 @@ private class RaceEngine(seed:Int,private val training:Int=0,private val totalLa
    for(k in first..last){marks[k]=time-dt+dt*((k*50.0-beforeCar.distance)/(a.distance-beforeCar.distance)).coerceIn(0.0,1.0)}
    marks.keys.removeAll{it<last-150}
   }
+  strategicAnalysis(old)
   analyse()
   while(events.size>30)events.removeAt(0)
  }
@@ -1005,6 +1053,7 @@ private fun PhysicsRace(dutch:Boolean,mode:Int=0,onTelemetry:((org.json.JSONObje
    }
    Text("L "+lapTime(t.lastLap),color=Color(0xFFABB5C4),fontSize=10.sp)
    Text("PB "+lapTime(t.bestLap),color=Color(0xFFABB5C4),fontSize=10.sp)
+   Text("T "+((a.distance-engine.strategy.getValue(a.id).tyreStart)/engine.length).toInt().coerceAtLeast(0)+"L",color=Color(0xFFABB5C4),fontSize=10.sp)
   }
  }
 
