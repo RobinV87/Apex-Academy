@@ -609,6 +609,7 @@ private fun writeBroadcastSound(file:File,cue:Boolean){
 
 private data class ReplayFrame(val ms:Long,val json:org.json.JSONObject)
 private data class ReplayEvent(val ms:Long,val text:String)
+private data class ReviewBookmark(val id:String,val ms:Long,val category:Int,val note:String)
 @Composable
 private fun ReplayDesk(sidecar:File,player:MediaPlayer?,dutch:Boolean,onSeek:(Int)->Unit){
  fun tr(en:String,nl:String)=if(dutch)nl else en
@@ -637,6 +638,20 @@ private fun ReplayDesk(sidecar:File,player:MediaPlayer?,dutch:Boolean,onSeek:(In
    if(f.json.has("marker"))result.add(ReplayEvent(f.ms,f.json.optString("marker")))
   };result.sortedBy{it.ms}
  }
+ val reviewPrefs=LocalContext.current.getSharedPreferences("commentary_reviews",0)
+ val reviewKey=sidecar.name+"_bookmarks_v1"
+ var bookmarks by remember(sidecar){mutableStateOf(runCatching{
+  val a=org.json.JSONArray(reviewPrefs.getString(reviewKey,"[]"))
+  (0 until a.length()).mapNotNull{i->a.optJSONObject(i)?.let{ReviewBookmark(it.getString("id"),it.getLong("ms"),it.optInt("category").coerceIn(0,3),it.optString("note"))}}
+ }.getOrDefault(emptyList()))}
+ fun saveBookmarks(items:List<ReviewBookmark>){
+  bookmarks=items.sortedBy{it.ms}
+  reviewPrefs.edit().putString(reviewKey,org.json.JSONArray().apply{bookmarks.forEach{b->put(org.json.JSONObject().apply{put("id",b.id);put("ms",b.ms);put("category",b.category);put("note",b.note)})}}.toString()).apply()
+ }
+ var editing by remember(sidecar){mutableStateOf<ReviewBookmark?>(null)}
+ var note by remember(sidecar){mutableStateOf("")}
+ var category by remember(sidecar){mutableStateOf(0)}
+ val categories=listOf(tr("Strong moment","Sterk moment"),tr("Accuracy","Nauwkeurigheid"),tr("Pacing","Tempo"),tr("Clarity","Duidelijkheid"))
  var position by remember(sidecar){mutableStateOf(0L)}
  var duration by remember(sidecar){mutableStateOf(frames.last().ms.coerceAtLeast(1))}
  var dragging by remember{mutableStateOf(false)}
@@ -662,6 +677,7 @@ private fun ReplayDesk(sidecar:File,player:MediaPlayer?,dutch:Boolean,onSeek:(In
    }
    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(22.dp)){
     drawLine(Color(0xFF414858),androidx.compose.ui.geometry.Offset(0f,size.height/2),androidx.compose.ui.geometry.Offset(size.width,size.height/2),strokeWidth=2.dp.toPx())
+    bookmarks.forEach{b->val x=(b.ms.toFloat()/duration).coerceIn(0f,1f)*size.width;drawCircle(Color(0xFFFFC447),3.dp.toPx(),androidx.compose.ui.geometry.Offset(x,size.height/2))}
     events.forEach{e->val x=(e.ms.toFloat()/duration).coerceIn(0f,1f)*size.width;drawLine(Color(0xFFFF749A),androidx.compose.ui.geometry.Offset(x,0f),androidx.compose.ui.geometry.Offset(x,size.height),strokeWidth=2.dp.toPx())}
     val x=(position.toFloat()/duration).coerceIn(0f,1f)*size.width
     drawLine(Color(0xFF65E8FF),androidx.compose.ui.geometry.Offset(x,0f),androidx.compose.ui.geometry.Offset(x,size.height),strokeWidth=3.dp.toPx())
@@ -682,6 +698,28 @@ private fun ReplayDesk(sidecar:File,player:MediaPlayer?,dutch:Boolean,onSeek:(In
       }
      }
     }else Text(frame.optString(if(dutch)"nl" else "en"))
+   }
+   Text(tr("Commentary review","Commentaar beoordelen"),color=Color(0xFFFFC447),style=MaterialTheme.typography.titleMedium)
+   Text(tr("Mark a strong moment or something to improve. Describe what you heard and what you would change.","Markeer een sterk moment of verbeterpunt. Beschrijf wat je hoorde en wat je zou veranderen."),style=MaterialTheme.typography.bodySmall)
+   OutlinedButton(onClick={editing=ReviewBookmark(UUID.randomUUID().toString(),position,0,"");note="";category=0}){Text(tr("Bookmark this moment","Markeer dit moment"))}
+   bookmarks.forEach{b->
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+     TextButton(modifier=Modifier.weight(1f),onClick={position=b.ms.coerceIn(0L,duration);onSeek(position.toInt())}){Text("%02d:%02d • ".format(b.ms/60000,b.ms/1000%60)+categories[b.category]+"\n"+b.note,color=Color(0xFFFFC447))}
+     TextButton(onClick={editing=b;note=b.note;category=b.category}){Text(tr("Edit","Bewerk"))}
+    }
+   }
+   editing?.let{b->
+    AlertDialog(onDismissRequest={editing=null},title={Text(tr("Review moment","Moment beoordelen"))},text={
+     Column{
+      categories.forEachIndexed{i,label->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(selected=category==i,onClick={category=i});Text(label)}}
+      OutlinedTextField(value=note,onValueChange={note=it.take(1000)},label={Text(tr("Your notes","Jouw notities"))})
+     }
+    },confirmButton={TextButton(onClick={saveBookmarks(bookmarks.filterNot{it.id==b.id}+b.copy(category=category,note=note.trim()));editing=null}){Text(tr("Save","Opslaan"))}},dismissButton={
+     Row{
+      if(bookmarks.any{it.id==b.id})TextButton(onClick={saveBookmarks(bookmarks.filterNot{it.id==b.id});editing=null}){Text(tr("Delete","Verwijder"))}
+      TextButton(onClick={editing=null}){Text(tr("Cancel","Annuleer"))}
+     }
+    })
    }
    Text(tr("Race highlights","Racehoogtepunten"),color=Color(0xFFFF749A))
    if(events.isEmpty())Text(tr("No recorded events","Geen opgenomen gebeurtenissen"))
