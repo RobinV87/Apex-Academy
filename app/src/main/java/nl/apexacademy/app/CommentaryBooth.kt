@@ -643,25 +643,42 @@ private fun ReplayDesk(sidecar:File,player:MediaPlayer?,dutch:Boolean,onSeek:(In
  LaunchedEffect(player,frames){
   if(player!=null)while(true){
    runCatching{duration=player.duration.toLong().coerceAtLeast(1);if(!dragging)position=player.currentPosition.toLong()}
-   delay(100)
+   delay(33)
   }
  }
- val frame=raceFrames.lastOrNull{it.ms<=position}?.json
+ val index=raceFrames.binarySearchBy(position){it.ms}.let{if(it>=0)it else -it-2}
+ val current=raceFrames.getOrNull(index)
+ val following=raceFrames.getOrNull(index+1)
+ val frame=current?.json
+ val next=following?.json?.takeIf{j->frame!=null && j.optString("circuit")==frame.optString("circuit") && j.optInt("seed")==frame.optInt("seed") && j.optDouble("raceSeconds",0.0)>=frame.optDouble("raceSeconds",0.0) && following.ms-current!!.ms in 1..1500}
+ val fraction=if(next!=null && current!=null && following!=null)((position-current.ms).toFloat()/(following.ms-current.ms)).coerceIn(0f,1f)else 0f
  Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=Color(0xFF151126),contentColor=Color.White)){
   Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
    Text("APEX / REPLAY",color=Color(0xFFD8B4FE),style=MaterialTheme.typography.titleLarge)
    Text("%02d:%02d.%01d".format(position/60000,position/1000%60,position/100%10),color=Color(0xFF65E8FF),style=MaterialTheme.typography.headlineMedium)
+   Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+    OutlinedButton(onClick={position=(position-10000).coerceAtLeast(0);onSeek(position.toInt())}){Text("-10s")}
+    OutlinedButton(onClick={position=(position+10000).coerceAtMost(duration);onSeek(position.toInt())}){Text("+10s")}
+   }
+   androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(22.dp)){
+    drawLine(Color(0xFF414858),androidx.compose.ui.geometry.Offset(0f,size.height/2),androidx.compose.ui.geometry.Offset(size.width,size.height/2),strokeWidth=2.dp.toPx())
+    events.forEach{e->val x=(e.ms.toFloat()/duration).coerceIn(0f,1f)*size.width;drawLine(Color(0xFFFF749A),androidx.compose.ui.geometry.Offset(x,0f),androidx.compose.ui.geometry.Offset(x,size.height),strokeWidth=2.dp.toPx())}
+    val x=(position.toFloat()/duration).coerceIn(0f,1f)*size.width
+    drawLine(Color(0xFF65E8FF),androidx.compose.ui.geometry.Offset(x,0f),androidx.compose.ui.geometry.Offset(x,size.height),strokeWidth=3.dp.toPx())
+   }
    Slider(value=(position.toFloat()/duration).coerceIn(0f,1f),onValueChange={dragging=true;position=(it*duration).toLong()},onValueChangeFinished={onSeek(position.coerceAtMost(Int.MAX_VALUE.toLong()).toInt());dragging=false})
    Text(if(player==null)tr("Telemetry preview • Play recording to synchronize audio","Telemetrievoorbeeld • Speel opname af voor synchronisatie")else tr("Synced to commentary playback","Gesynchroniseerd met commentaar"),style=MaterialTheme.typography.bodySmall)
    if(frame!=null){
     Text(frame.optString("circuit",frame.optString("scenario")),color=Color(0xFFD8B4FE))
     val cars=frame.optJSONArray("cars")
     if(cars!=null){
-     val ranked=(0 until cars.length()).mapNotNull{cars.optJSONObject(it)}.sortedWith(compareBy<org.json.JSONObject>{it.optBoolean("retired")}.thenByDescending{it.optDouble("distance",0.0)})
+     ReplayCircuit(frame,next,fraction)
+     Text(frame.optString("raceControl",if(frame.optBoolean("yellow"))"YELLOW" else "GREEN")+" • "+tr("Race time","Racetijd")+" "+frame.optDouble("raceSeconds",0.0).toInt()+"s",color=Color(0xFF65E8FF))
+     val ranked=(0 until cars.length()).mapNotNull{cars.optJSONObject(it)}.sortedWith(compareBy<org.json.JSONObject>{if(it.optBoolean("retired"))2 else if(it.optInt("finishRank")>0)0 else 1}.thenBy{if(it.optInt("finishRank")>0)it.optInt("finishRank")else Int.MAX_VALUE}.thenByDescending{it.optDouble("distance",0.0)})
      ranked.take(10).forEachIndexed{i,c->
       Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
        Text("P"+(i+1)+"  #"+c.optInt("number"),color=Color(0xFF65E8FF))
-       Text(if(c.optBoolean("retired"))"DNF" else "${(c.optDouble("speed",0.0)*3.6).toInt()} km/h  •  ${c.optString("tyre")}")
+       Text(if(c.optBoolean("retired"))"DNF" else if(c.optInt("finishRank")>0)"FIN P"+c.optInt("finishRank") else "${(c.optDouble("speed",0.0)*3.6).toInt()} km/h  •  ${c.optString("tyre")}")
       }
      }
     }else Text(frame.optString(if(dutch)"nl" else "en"))
