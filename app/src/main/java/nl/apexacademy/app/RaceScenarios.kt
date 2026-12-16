@@ -469,7 +469,12 @@ private class TrackGeometry(val length:Double,circuit:CircuitSpec) {
  }
 }
 
-private class RaceEngine(seed:Int,private val training:Int=0,private val totalLaps:Int=3,private val weatherMode:Int=0,val circuit:CircuitSpec=circuits[0]) {
+private enum class PhysicsProfile(val current:Double,val entry:Double,val reserve:Double,val reaction:Double){
+ BASELINE(.96,.94,.72,.18),
+ CAUTIOUS(.93,.90,.60,.25),
+ BALANCED(.97,.95,.82,.16)
+}
+private class RaceEngine(seed:Int,private val training:Int=0,private val totalLaps:Int=3,private val weatherMode:Int=0,val circuit:CircuitSpec=circuits[0],private val profile:PhysicsProfile=PhysicsProfile.BASELINE) {
  val length=circuit.length
  private val pit=pitProfile(circuit)
  private val pitLength:Double=run{val m=PathMeasure();m.setPath(physicsTrack(1000f,1000f,circuit),true);val pm=PathMeasure();pm.setPath(pitGeometry(m,circuit,1000f),false);length*pm.length/m.length}
@@ -770,15 +775,15 @@ private class RaceEngine(seed:Int,private val training:Int=0,private val totalLa
    val grip=a.tyre.surface(moisture)*(1.0-a.wear*.35)*machine.grip*wetSkill
    val base=limit(a.distance,a.lane,grip)*(0.94+(d.pace-90)*.002)*machine.straight*(1-a.damage*.45)
    val braking=12.0*grip.coerceIn(.25,1.0)
-   var safe=limit(a.distance,a.lane,grip)*.96
+   var safe=limit(a.distance,a.lane,grip)*profile.current
    var tight=false
    // Sample at finer than the curvature grid; reserve braking capacity for traffic and lateral load.
    for(k in 1..80){
     val look=k*5.0
     val futureGrip=a.tyre.surface(water(a.distance+look))*(1-a.wear*.35)*machine.grip*wetSkill
-    val corner=minOf(limit(a.distance+look,a.lane,futureGrip),limit(a.distance+look,a.target,futureGrip))*.94
-    val effectiveLook=(look-a.speed*.18).coerceAtLeast(0.0)
-    safe=minOf(safe,kotlin.math.sqrt(corner*corner+2*braking*.72*effectiveLook*.65))
+    val corner=minOf(limit(a.distance+look,a.lane,futureGrip),limit(a.distance+look,a.target,futureGrip))*profile.entry
+    val effectiveLook=(look-a.speed*profile.reaction).coerceAtLeast(0.0)
+    safe=minOf(safe,kotlin.math.sqrt(corner*corner+2*braking*profile.reserve*effectiveLook*.65))
     if(look<maxOf(45.0,a.speed*1.5) && corner<45.0)tight=true
    }
    var desired=minOf(base,safe)
@@ -1165,7 +1170,7 @@ private val carDNA=mapOf(
 77 to CarDNA(0.960,0.980,0.970,1.040)
 )
 
-private data class LabResult(val circuit:String,val weather:Int,val seed:Int,val complete:Boolean,val finished:Int,val retired:Int,val incidents:Int,val corners:Int,val fastest:Double,val stops:Int,val violations:Int,val seconds:Double,val events:List<org.json.JSONObject>,val pitWarnings:Int,val bins:List<Double>)
+private data class LabResult(val circuit:String,val weather:Int,val seed:Int,val complete:Boolean,val finished:Int,val retired:Int,val incidents:Int,val corners:Int,val fastest:Double,val stops:Int,val violations:Int,val seconds:Double,val events:List<org.json.JSONObject>,val pitWarnings:Int,val bins:List<Double>,val profile:String)
 @Composable
 private fun SimulationLab(dutch:Boolean){
  fun tr(en:String,nl:String)=if(dutch)nl else en
@@ -1174,14 +1179,18 @@ private fun SimulationLab(dutch:Boolean){
  var running by remember{mutableStateOf(false)}
  var allWeather by rememberSaveable{mutableStateOf(false)}
  var seeds by rememberSaveable{mutableStateOf(1)}
+ var comparison by rememberSaveable{mutableStateOf(false)}
+ var batchTotal by remember{mutableStateOf(0)}
  var results by remember{mutableStateOf(emptyList<LabResult>())}
  var error by remember{mutableStateOf<String?>(null)}
  val context=androidx.compose.ui.platform.LocalContext.current
  val export=androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json")){uri->
   if(uri!=null){val snapshot=results;scope.launch{try{withContext(Dispatchers.IO){context.contentResolver.openOutputStream(uri)?.use{it.write(labReport(snapshot).toString(2).toByteArray(Charsets.UTF_8))}?:throw java.io.IOException("Cannot open report")}}catch(e:Exception){error=e.message}}}
  }
- val total=circuits.size*seeds*(if(allWeather)3 else 1)
+ val total=circuits.size*seeds*(if(allWeather)3 else 1)*(if(comparison)3 else 1)
  Text("APEX SIM LAB",color=Color(0xFF35B6CE),fontWeight=FontWeight.Bold,fontSize=24.sp)
+ FilterChip(selected=comparison,onClick={comparison=!comparison},enabled=!running,label={Text(tr("Compare physics profiles","Vergelijk fysicaprofielen"))})
+ if(comparison)Text(tr("Baseline / Cautious / Balanced • identical seeds, experimental profiles only","Baseline / Voorzichtig / Gebalanceerd • gelijke seeds, alleen experimentele profielen"),fontSize=12.sp)
  Text(tr("Deterministic three-lap races • actual race engine • fixed 30 Hz","Reproduceerbare races van drie ronden • echte race-engine • 30 Hz"))
  Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
   FilterChip(selected=!allWeather,onClick={allWeather=false},enabled=!running,label={Text(tr("Dry","Droog"))})
@@ -1192,13 +1201,14 @@ private fun SimulationLab(dutch:Boolean){
  }
  Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
   Button(enabled=!running,onClick={
-   results=emptyList();error=null;running=true
+   results=emptyList();error=null;running=true;batchTotal=total
+   val profiles=if(comparison)PhysicsProfile.values().toList()else listOf(PhysicsProfile.BASELINE)
    val count=seeds;val weather=if(allWeather)listOf(0,1,2)else listOf(0)
    job=scope.launch{
     try{
-     for(c in circuits)for(w in weather)for(seed in 1..count){
+     for(c in circuits)for(w in weather)for(seed in 1..count)for(profile in profiles){
       val result=withContext(Dispatchers.Default){
-       val e=RaceEngine(seed,0,3,w,c)
+       val e=RaceEngine(seed,0,3,w,c,profile)
        e.diagnosticsEnabled=true
        val bins=DoubleArray(100)
        val stalled=mutableMapOf<Int,Int>()
@@ -1222,7 +1232,7 @@ private fun SimulationLab(dutch:Boolean){
        }
        val ranks=e.cars.map{it.finishRank}.filter{it>0}
        if(ranks.sorted()!=(1..ranks.size).toList())violations++
-       LabResult(c.name,w,seed,e.complete,ranks.size,e.cars.count{it.retired},e.totalIncidents,e.cornerIncidents,e.fastestLap,e.cars.sumOf{it.stops},violations,e.time,e.diagnosticEvents.toList(),pitWarnings,bins.toList())
+       LabResult(c.name,w,seed,e.complete,ranks.size,e.cars.count{it.retired},e.totalIncidents,e.cornerIncidents,e.fastestLap,e.cars.sumOf{it.stops},violations,e.time,e.diagnosticEvents.toList(),pitWarnings,bins.toList(),profile.name)
       }
       results=results+result
      }
@@ -1233,8 +1243,8 @@ private fun SimulationLab(dutch:Boolean){
   }){Text(tr("Run batch","Start batch"))}
   OutlinedButton(enabled=running,onClick={job?.cancel()}){Text(tr("Cancel","Annuleren"))}
  }
- LinearProgressIndicator(progress={results.size.toFloat()/total.coerceAtLeast(1)},modifier=Modifier.fillMaxWidth())
- Text("${results.size} / $total")
+ LinearProgressIndicator(progress={results.size.toFloat()/(if(batchTotal>0)batchTotal else total).coerceAtLeast(1)},modifier=Modifier.fillMaxWidth())
+ Text("${results.size} / ${if(batchTotal>0)batchTotal else total}")
  error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
  if(results.isNotEmpty()){
   OutlinedButton(onClick={export.launch("apex-simulation-report.json")}){Text(tr("Export JSON report","Exporteer JSON-rapport"))}
@@ -1243,9 +1253,18 @@ private fun SimulationLab(dutch:Boolean){
   Text(tr("Finished drivers","Gefinishte coureurs")+": ${results.sumOf{it.finished}} / ${results.size*grid.size}")
   Text(tr("Incidents","Incidenten")+": ${results.sumOf{it.incidents}} • "+tr("Cornering","Bochten")+": ${results.sumOf{it.corners}}")
   Text(tr("Physics violations","Fysicafouten")+": ${results.sumOf{it.violations}}",color=if(results.any{it.violations>0})Color(0xFFFF4055)else Color(0xFF55D98B))
+  val matched=results.groupBy{Triple(it.circuit,it.weather,it.seed)}.values.filter{g->g.map{it.profile}.toSet().size==3}.flatten()
+  if(matched.isNotEmpty()){
+   Text(tr("Matched comparison","Gepaarde vergelijking"),fontWeight=FontWeight.Bold)
+   for((name,group) in matched.groupBy{it.profile}){
+    val laps=group.map{it.fastest}.filter{it.isFinite()}
+    Text("$name • FIN ${group.sumOf{it.finished}}/${group.size*grid.size} • INC ${group.sumOf{it.incidents}} • COR ${group.sumOf{it.corners}} • PIT WARN ${group.sumOf{it.pitWarnings}} • ERR ${group.sumOf{it.violations}} • TIMEOUT ${group.count{!it.complete}} • FL ${lapTime(laps.average())}",fontSize=12.sp)
+   }
+   Text(tr("Compare safety and pace together. No profile is automatically promoted.","Vergelijk veiligheid en tempo samen. Geen profiel wordt automatisch geactiveerd."),fontSize=12.sp)
+  }
   for(r in results){
    HorizontalDivider()
-   Text(r.circuit+" • "+listOf(tr("Dry","Droog"),tr("Changing","Wisselend"),tr("Wet","Nat"))[r.weather]+" • seed "+r.seed,fontWeight=FontWeight.Bold)
+   Text(r.circuit+" • "+listOf(tr("Dry","Droog"),tr("Changing","Wisselend"),tr("Wet","Nat"))[r.weather]+" • seed "+r.seed+" • "+r.profile,fontWeight=FontWeight.Bold)
    Text("FIN ${r.finished} / DNF ${r.retired} • INC ${r.incidents} • COR ${r.corners} • PIT ${r.stops}",fontSize=12.sp)
    if(r.events.isNotEmpty()){
     val hotspots=r.events.groupingBy{(it.optDouble("distance",0.0)/50).toInt()*50}.eachCount().entries.sortedByDescending{it.value}.take(3)
@@ -1257,10 +1276,10 @@ private fun SimulationLab(dutch:Boolean){
 }
 
 private fun labReport(results:List<LabResult>)=org.json.JSONObject().apply{
- put("schema",1);put("physicsHz",30);put("laps",3)
+ put("schema",2);put("physicsHz",30);put("laps",3)
  put("notes","Distance is measured from the schematic circuit start; nominal corner limit excludes driver and car modifiers. Speed bins are observed maxima, not target speeds. Pit stall warnings are not confirmed deadlocks.")
  put("races",org.json.JSONArray().apply{for(r in results)put(org.json.JSONObject().apply{
-  put("circuit",r.circuit);put("weather",r.weather);put("seed",r.seed);put("complete",r.complete)
+  put("profile",r.profile);put("circuit",r.circuit);put("weather",r.weather);put("seed",r.seed);put("complete",r.complete)
   put("finished",r.finished);put("retired",r.retired);put("incidents",r.incidents);put("cornerIncidents",r.corners)
   put("fastestLapSeconds",if(r.fastest.isFinite())r.fastest else org.json.JSONObject.NULL)
   put("stops",r.stops);put("violations",r.violations);put("seconds",r.seconds);put("pitStallWarnings",r.pitWarnings)
