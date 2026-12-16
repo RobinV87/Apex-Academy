@@ -1286,3 +1286,42 @@ private fun labReport(results:List<LabResult>)=org.json.JSONObject().apply{
   put("incidentEvents",org.json.JSONArray(r.events));put("maxSpeedKmhByTrackPercent",org.json.JSONArray(r.bins))
  })})
 }
+
+@Composable
+internal fun ReplayCircuit(frame:org.json.JSONObject,next:org.json.JSONObject?,fraction:Float){
+ val circuit=circuits.firstOrNull{it.name==frame.optString("circuit")}?:return
+ val cars=frame.optJSONArray("cars")?:return
+ val future=next?.optJSONArray("cars")
+ Canvas(Modifier.fillMaxWidth().height(220.dp)){
+  val track=physicsTrack(size.width,size.height,circuit)
+  val measure=PathMeasure();measure.setPath(track,true)
+  val pit=pitGeometry(measure,circuit,minOf(size.width,size.height)*.82f)
+  val pm=PathMeasure();pm.setPath(pit,false)
+  drawPath(track,Color(0xFF414858),style=Stroke(9.dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round))
+  drawPath(pit,Color(0xFF747C90),style=Stroke(2.dp.toPx()))
+  for(i in 0 until cars.length()){
+   val a=cars.optJSONObject(i)?:continue
+   if(a.optBoolean("retired")||a.optInt("finishRank")>0)continue
+   val number=a.optInt("number")
+   val b=if(future==null)null else (0 until future.length()).mapNotNull{future.optJSONObject(it)}.firstOrNull{it.optInt("number")==number}
+   val d=a.optDouble("distance",0.0)
+   val inPit=a.optDouble("pitRemaining",0.0)>0
+   val interpolate=b!=null && !b.optBoolean("retired") && (b.optDouble("pitRemaining",0.0)>0)==inPit
+   val distance=if(interpolate)d+(b!!.optDouble("distance",d)-d)*fraction else d
+   val lane=a.optDouble("lane",0.0)
+   val lateral=if(interpolate)lane+(b!!.optDouble("lane",lane)-lane)*fraction else lane
+   val pos=if(inPit){
+    val progress=a.optDouble("pitProgress",0.0)
+    val t=if(interpolate)progress+(b!!.optDouble("pitProgress",progress)-progress)*fraction else progress
+    pm.getPosition((t.coerceIn(0.0,1.0)*pm.length).toFloat())
+   }else{
+    val at=(((distance%circuit.length+circuit.length)%circuit.length)/circuit.length*measure.length).toFloat()
+    val tangent=measure.getTangent(at)
+    measure.getPosition(at)+Offset(-tangent.y,tangent.x)*(lateral.toFloat()*.65f.dp.toPx())
+   }
+   val color=when(number){3,6->Color(0xFF488AFF);1,81->Color(0xFFFF922E);16,44->Color(0xFFFF4055);63,12->Color(0xFF56DCCB);14,18->Color(0xFF56C68C);else->Color(0xFFD8B4FE)}
+   drawCircle(Color(0xFF151126),5.dp.toPx(),pos)
+   drawCircle(color,3.8.dp.toPx(),pos)
+  }
+ }
+}
