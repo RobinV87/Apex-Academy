@@ -561,21 +561,42 @@ private fun MediaCentre(dutch:Boolean){
   }
   scrolling=false
  }
- Text("APEX / MEDIA CENTRE",style=MaterialTheme.typography.headlineMedium,color=Color(0xFF35B6CE))
- Text(tr("Your motorsport newsroom","Jouw motorsportredactie"))
- Row(horizontalArrangement=Arrangement.spacedBy(5.dp)){
-  listOf(tr("Newsroom","Redactie"),tr("On air","Live"),tr("Archive","Archief")).forEachIndexed{i,label->FilterChip(selected=mode==i,enabled=recording==null,onClick={scrolling=false;mode=i;stopPlayer()},label={Text(label)})}
+
+ val subtitles=listOf(tr("Build the race-day story","Bouw het raceverhaal"),tr("Report sudden events","Verslag van onverwachte gebeurtenissen"),tr("Analyse the decisive moments","Analyseer de beslissende momenten"),tr("Interview the drivers","Interview de coureurs"))
+ MediaArtwork(0,Modifier.fillMaxWidth().height(170.dp)){
+  Column(Modifier.align(Alignment.BottomStart).padding(16.dp)){
+   Text("APEX / MEDIA CENTRE",fontSize=24.sp,fontWeight=FontWeight.Black,color=Color.White)
+   Text(tr("YOUR MOTORSPORT NEWSROOM","JOUW MOTORSPORTREDACTIE"),fontSize=11.sp,color=Color(0xFF65E8FF))
+  }
+  Box(Modifier.align(Alignment.TopEnd).padding(12.dp).background(Color(0xFFB91C35),androidx.compose.foundation.shape.RoundedCornerShape(4.dp)).padding(8.dp)){Text(if(recording!=null)"● ON AIR" else "STUDIO",color=Color.White,fontWeight=FontWeight.Bold,fontSize=11.sp)}
+ }
+ Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+  listOf(tr("Newsroom","Redactie"),tr("On air","Live"),tr("Archive","Archief")).forEachIndexed{i,label->
+   Surface(onClick={scrolling=false;mode=i;stopPlayer()},enabled=recording==null,modifier=Modifier.weight(1f),shape=androidx.compose.foundation.shape.RoundedCornerShape(9.dp),color=if(mode==i)Color(0xFF991B32)else Color(0xFF121D2C),border=androidx.compose.foundation.BorderStroke(1.dp,if(mode==i)Color(0xFFFF4055)else Color(0xFF39546D))){
+    Box(Modifier.height(48.dp),contentAlignment=Alignment.Center){Text(label,color=Color.White,fontWeight=FontWeight.Bold,fontSize=13.sp)}
+   }
+  }
  }
  if(mode==0){
-  for(i in newsAssignments.indices){
-   OutlinedButton(modifier=Modifier.fillMaxWidth(),onClick={assignment=i}){Text((if(assignment==i)"● " else "")+if(dutch)newsAssignments[i].nl else newsAssignments[i].title)}
+  for(group in listOf(0..1,2..3))Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+   for(i in group)Surface(onClick={assignment=i},modifier=Modifier.weight(1f),shape=androidx.compose.foundation.shape.RoundedCornerShape(12.dp),border=androidx.compose.foundation.BorderStroke(if(assignment==i)2.dp else 1.dp,if(assignment==i)Color(0xFFFF4055)else Color(0xFF39546D))){
+    MediaArtwork(listOf(0,2,3,4)[i],Modifier.fillMaxWidth().height(144.dp)){
+     Column(Modifier.align(Alignment.BottomStart).padding(10.dp)){
+      Text(if(dutch)newsAssignments[i].nl else newsAssignments[i].title,color=Color.White,fontWeight=FontWeight.Bold,fontSize=16.sp)
+      Text(subtitles[i],color=Color(0xFFCEDAE9),fontSize=11.sp,lineHeight=14.sp)
+     }
+     if(assignment==i)Text("●",color=Color(0xFFFF4055),modifier=Modifier.align(Alignment.TopEnd).padding(8.dp))
+    }
+   }
   }
-  Card(Modifier.fillMaxWidth()){Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-   Text(tr("EDITORIAL BRIEF","REDACTIONELE BRIEFING"),fontWeight=FontWeight.Bold)
-   Text(if(dutch)item.briefNl else item.brief)
-   OutlinedTextField(value=script,onValueChange={script=it.take(16000);prefs.edit().putString(key,script).apply()},modifier=Modifier.fillMaxWidth(),minLines=6,label={Text(tr("Your script","Jouw script"))})
-   Button(onClick={mode=1}){Text(tr("Open teleprompter","Open teleprompter"))}
-  }}
+  Surface(Modifier.fillMaxWidth(),shape=androidx.compose.foundation.shape.RoundedCornerShape(14.dp),color=Color(0xFF101B2A),contentColor=Color.White,border=androidx.compose.foundation.BorderStroke(1.dp,Color(0xFF39546D))){
+   Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+    Box(Modifier.fillMaxWidth().background(Brush.horizontalGradient(listOf(Color(0xFF781C30),Color(0xFF101B2A)))).padding(10.dp)){Text(tr("EDITORIAL BRIEF","REDACTIONELE BRIEFING"),fontWeight=FontWeight.Black,color=Color.White)}
+    Text(if(dutch)item.briefNl else item.brief,color=Color(0xFFDCE6F4))
+    OutlinedTextField(value=script,onValueChange={script=it.take(16000);prefs.edit().putString(key,script).apply()},modifier=Modifier.fillMaxWidth(),minLines=4,label={Text(tr("Your script","Jouw script"))},colors=OutlinedTextFieldDefaults.colors(focusedTextColor=Color.White,unfocusedTextColor=Color.White,focusedBorderColor=Color(0xFF65E8FF),unfocusedBorderColor=Color(0xFF52657D),focusedLabelColor=Color(0xFF65E8FF),unfocusedLabelColor=Color(0xFFCEDAE9)))
+    Button(onClick={mode=1},modifier=Modifier.fillMaxWidth().height(50.dp),shape=androidx.compose.foundation.shape.RoundedCornerShape(8.dp),colors=ButtonDefaults.buttonColors(containerColor=Color(0xFFC51F38),contentColor=Color.White)){Text(tr("Open teleprompter","Open teleprompter"),fontWeight=FontWeight.Bold)}
+   }
+  }
  }else if(mode==1){
   Text(if(dutch)item.nl else item.title,style=MaterialTheme.typography.titleLarge)
   Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=Color(0xFF101620),contentColor=Color.White)){
@@ -607,4 +628,15 @@ private fun MediaCentre(dutch:Boolean){
  }
  if(status.isNotBlank())Text(status)
  Text(tr("All scripts and audio stay on this device. Training briefings are fictional.","Alle scripts en audio blijven op dit apparaat. Trainingsbriefings zijn fictief."),style=MaterialTheme.typography.bodySmall)
+}
+
+@Composable
+private fun MediaArtwork(kind:Int,modifier:Modifier,content:@Composable BoxScope.()->Unit){
+ val context=LocalContext.current
+ val artwork=context.resources.getIdentifier("race_art_"+kind,"drawable",context.packageName)
+ Box(modifier.background(Brush.linearGradient(listOf(Color(0xFF263B58),Color(0xFF101724),Color(0xFF56192B))))){
+  if(artwork!=0)Image(painterResource(artwork),contentDescription=null,modifier=Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
+  Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x22070D17),Color(0x66070D17),Color(0xF2070D17)))))
+  content()
+ }
 }
