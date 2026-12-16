@@ -354,6 +354,11 @@ private enum class RaceTyre(val grip:Double,val wearRate:Double,val label:String
  }
  fun degradation(w:Double)=wearRate*(if(this==INTERMEDIATE || this==WET)1+3*(1-w) else 1.0)
 }
+private fun lapTime(seconds:Double):String{
+ if(!seconds.isFinite() || seconds<=0)return "—"
+ val ms=(seconds*1000).toLong()
+ return "%d:%02d.%03d".format(java.util.Locale.US,ms/60000,(ms/1000)%60,ms%1000)
+}
 private fun pitTeam(id:Int):Int=when(grid[id].number){1,81->0;3,6->1;16,44->2;63,12->3;14,18->4;55,23->5;10,43->6;31,87->7;27,5->8;30,41->9;else->10}
 private fun pitGarage(id:Int)=.25+pitTeam(id)*.05
 private data class Agent(val id:Int,val distance:Double,val speed:Double,val lane:Double,val target:Double,val action:String,val wear:Double=0.0,val tyre:RaceTyre=RaceTyre.MEDIUM,val stops:Int=0,val pitRemaining:Double=0.0,val pitLap:Int=-1,val damage:Double=0.0,val recovery:Double=0.0,val retired:Boolean=false,val overload:Double=0.0,val finishRank:Int=0,val pitDuration:Double=0.0,val pitProgress:Double=0.0,val pitService:Double=0.0,val pitServiceTotal:Double=0.0)
@@ -526,6 +531,59 @@ private class RaceEngine(seed:Int,private val training:Int=0,private val totalLa
  private val battleState=mutableMapOf<Pair<Int,Int>,Int>()
  private val closeSince=mutableMapOf<Pair<Int,Int>,Double>()
  private val crossing=grid.indices.associateWith{mutableMapOf<Int,Double>()}
+ data class Timing(val sectors:DoubleArray=DoubleArray(3),val best:DoubleArray=DoubleArray(3){Double.POSITIVE_INFINITY},val colors:IntArray=IntArray(3){-1},var lastLap:Double=0.0,var bestLap:Double=Double.POSITIVE_INFINITY,var lapStart:Double?=null,var sectorStart:Double?=null,var valid:Boolean=true)
+ val timing=grid.indices.associateWith{Timing()}
+ val bestSectors=DoubleArray(3){Double.POSITIVE_INFINITY}
+ var fastestLap=Double.POSITIVE_INFINITY
+ var fastestDriver:Int?=null
+ fun interval(a:Agent,b:Agent):String{
+  if(a.id==b.id)return "LEADER"
+  if(a.retired)return "DNF"
+  val laps=kotlin.math.floor((b.distance-a.distance)/length).toInt()
+  if(laps>=1)return "+${laps}L"
+  val marker=kotlin.math.floor(a.distance/50).toInt()
+  val ta=crossing.getValue(a.id)[marker]?:return "—"
+  val tb=crossing.getValue(b.id)[marker]?:return "—"
+  return if(ta>=tb)"+%.3f".format(java.util.Locale.US,ta-tb) else "—"
+ }
+ private fun updateTiming(a:Agent,prior:Agent,dt:Double,control:String){
+  val t=timing.getValue(a.id)
+  if(a.retired || prior.finishRank>0)return
+  if(control!="GREEN" || a.pitRemaining>0 || prior.pitRemaining>0 || a.recovery>0)t.valid=false
+  if(a.distance<=prior.distance)return
+  val step=length/3
+  val first=kotlin.math.floor(prior.distance/step).toInt()+1
+  val last=kotlin.math.floor(a.distance/step).toInt()
+  for(k in first..last){
+   if(k<0)continue
+   val at=time-dt+dt*((k*step-prior.distance)/(a.distance-prior.distance)).coerceIn(0.0,1.0)
+   val sector=((k+2)%3)
+   val start=t.sectorStart
+   if(start!=null && k>0){
+    val elapsed=at-start
+    t.sectors[sector]=elapsed
+    t.colors[sector]=if(!t.valid)-1 else if(elapsed<bestSectors[sector])2 else if(elapsed<t.best[sector])1 else 0
+    if(t.valid){t.best[sector]=minOf(t.best[sector],elapsed);bestSectors[sector]=minOf(bestSectors[sector],elapsed)}
+   }
+   t.sectorStart=at
+   if(k%3==0){
+    val lapStart=t.lapStart
+    if(lapStart!=null){
+     val elapsed=at-lapStart
+     t.lastLap=elapsed
+     if(t.valid){
+      t.bestLap=minOf(t.bestLap,elapsed)
+      if(elapsed<fastestLap){
+       fastestLap=elapsed;fastestDriver=a.id
+       offer("fastlap-"+a.id+"-"+k,"FASTEST LAP","SNELSTE RONDE",grid[a.id].name+" sets the fastest lap: "+lapTime(elapsed),grid[a.id].name+" rijdt de snelste ronde: "+lapTime(elapsed),"Compare the pace with rivals.","Vergelijk het tempo met rivalen.",80)
+      }
+     }
+    }
+    t.lapStart=at;t.valid=control=="GREEN" && a.pitRemaining<=0 && prior.pitRemaining<=0 && a.recovery<=0
+   }
+  }
+ }
+
  private var nextSample=1.0
  private var lastPublish=-100.0
  private fun offer(key:String,title:String,titleNl:String,en:String,nl:String,tipEn:String,tipNl:String,score:Int){
@@ -739,6 +797,7 @@ private class RaceEngine(seed:Int,private val training:Int=0,private val totalLa
    val beforeCar=old.first{it.id==a.id}
    val first=kotlin.math.floor(beforeCar.distance/50).toInt()+1
    val last=kotlin.math.floor(a.distance/50).toInt()
+   updateTiming(a,beforeCar,dt,control)
    val marks=crossing.getValue(a.id)
    for(k in first..last){marks[k]=time-dt+dt*((k*50.0-beforeCar.distance)/(a.distance-beforeCar.distance)).coerceIn(0.0,1.0)}
    marks.keys.removeAll{it<last-150}
@@ -776,7 +835,7 @@ private fun PhysicsRace(dutch:Boolean,mode:Int=0,onTelemetry:((org.json.JSONObje
   while(true){
    telemetryCallback?.invoke(org.json.JSONObject().apply{
     put("circuit",engine.circuit.name);put("seed",seed);put("raceSeconds",engine.time);put("running",running);put("speedMultiplier",if(fast)4 else 1);put("rain",engine.rain);put("yellow",engine.controlFlag=="YELLOW");put("raceControl",engine.controlFlag)
-    put("cars",org.json.JSONArray().apply{engine.cars.forEach{a->put(org.json.JSONObject().apply{put("number",grid[a.id].number);put("distance",a.distance);put("lane",a.lane);put("speed",a.speed);put("tyre",a.tyre.label);put("retired",a.retired);put("finishRank",a.finishRank);put("pitRemaining",a.pitRemaining);put("pitProgress",a.pitProgress);put("pitService",a.pitService);put("action",a.action)})}})
+    put("cars",org.json.JSONArray().apply{engine.cars.forEach{a->put(org.json.JSONObject().apply{put("number",grid[a.id].number);put("distance",a.distance);put("lane",a.lane);put("speed",a.speed);put("tyre",a.tyre.label);put("retired",a.retired);put("finishRank",a.finishRank);put("pitRemaining",a.pitRemaining);put("pitProgress",a.pitProgress);put("pitService",a.pitService);val timing=engine.timing.getValue(a.id);put("lastLap",timing.lastLap);put("bestLap",if(timing.bestLap.isFinite())timing.bestLap else org.json.JSONObject.NULL);put("sectors",org.json.JSONArray(timing.sectors.toList()));put("action",a.action)})}})
     put("events",org.json.JSONArray().apply{engine.broadcast.forEach{e->put(org.json.JSONObject().apply{put("key",e.key);put("raceSeconds",e.at);put("en",e.en);put("nl",e.nl)})}})
    })
    delay(500)
@@ -924,15 +983,28 @@ private fun PhysicsRace(dutch:Boolean,mode:Int=0,onTelemetry:((org.json.JSONObje
  }
  val timingPanel:@Composable ()->Unit={
  Text(tr("TIMING TOWER","TIJDWAARNEMING"),color=Color(0xFFFF4055),fontWeight=FontWeight.Bold)
+ engine.fastestDriver?.let{Text(tr("FASTEST LAP ","SNELSTE RONDE ")+grid[it].name+" • "+lapTime(engine.fastestLap),color=Color(0xFFC26BFF),fontWeight=FontWeight.Bold,fontSize=12.sp)}
  cars.forEachIndexed{i,a->
   Row(Modifier.fillMaxWidth().background(if(i%2==0)Color(0xFF202630)else Color(0xFF151922)).padding(5.dp),verticalAlignment=Alignment.CenterVertically){
    Text("P"+(i+1),Modifier.width(30.dp),color=Color.White,fontSize=11.sp)
    Box(Modifier.size(24.dp).background(palette[a.id%palette.size],androidx.compose.foundation.shape.CircleShape),contentAlignment=Alignment.Center){Text(grid[a.id].number.toString(),color=Color.Black,fontSize=12.sp,fontWeight=FontWeight.Bold)}
    Spacer(Modifier.width(6.dp))
    Text(grid[a.id].name.substringAfterLast(" "),Modifier.weight(1.6f),color=Color.White,fontSize=13.sp)
-   Text((a.speed*3.6).toInt().toString()+" km/h",Modifier.weight(1f),color=Color.White,fontSize=11.sp)
+   Column(Modifier.weight(1.2f)){
+    Text(if(a.finishRank>0)"FIN" else engine.interval(a,cars.first()),color=Color.White,fontSize=10.sp)
+    Text(if(i==0)"" else engine.interval(a,cars[i-1]),color=Color(0xFFABB5C4),fontSize=9.sp)
+   }
    Box(Modifier.size(19.dp).background(when(a.tyre){RaceTyre.SOFT->Color(0xFFFF4055);RaceTyre.MEDIUM->Color(0xFFFFD84D);RaceTyre.HARD->Color.White;RaceTyre.INTERMEDIATE->Color(0xFF55D98B);RaceTyre.WET->Color(0xFF65B9FF)},androidx.compose.foundation.shape.CircleShape),contentAlignment=Alignment.Center){Text(a.tyre.label,color=Color.Black,fontSize=10.sp,fontWeight=FontWeight.Bold)}
    Text(if(a.finishRank>0)"FIN P"+a.finishRank else if(a.retired)"DNF" else if(a.recovery>0)"INCIDENT" else if(a.pitRemaining>0)a.action+if(a.action=="SERVICE")" "+a.pitService.toInt()+"s" else "" else if(a.damage>0)"DMG "+(a.damage*100).toInt()+"%" else (a.wear*100).toInt().toString()+"% / "+a.stops,Modifier.weight(1.1f),color=if(a.action=="ATTACK")Color(0xFF55D98B)else Color(0xFFABB5C4),fontSize=9.sp)
+  }
+  val t=engine.timing.getValue(a.id)
+  Row(Modifier.fillMaxWidth().padding(start=36.dp,end=5.dp,bottom=3.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
+   for(sector in 0..2){
+    val color=when(t.colors[sector]){2->Color(0xFFC26BFF);1->Color(0xFF55D98B);0->Color(0xFFFFD84D);else->Color(0xFF48515E)}
+    Box(Modifier.width(20.dp).height(5.dp).background(color))
+   }
+   Text("L "+lapTime(t.lastLap),color=Color(0xFFABB5C4),fontSize=10.sp)
+   Text("PB "+lapTime(t.bestLap),color=Color(0xFFABB5C4),fontSize=10.sp)
   }
  }
 
