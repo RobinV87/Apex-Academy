@@ -10,6 +10,9 @@
 - [ ] P1: Tablet landscape and phone layout, accessibility, offline operation, navigation and performance checks.
 - [ ] P1: Update README, release notes, privacy statement, onboarding and regression checklist.
 
+- [ ] P1: Strategy Lab: interactive tyre, pit window, undercut/overcut and weather decisions with explanations and scenario review.
+- [ ] P1: Media Center: offline media library, presentation exercises, playback and commentary practice; verify existing module before expanding.
+
 ## Post-1.0 (deferred)
 - [ ] RC5: Grand Prix weekend: practice, Q1/Q2/Q3, formation lap, start lights, full race procedures, podium and weekend assignments.
 - [ ] RC6: Championship progression.
