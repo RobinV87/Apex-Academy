@@ -151,6 +151,8 @@ class MainActivity : ComponentActivity() {
         } else if(page==6) {
          TextButton(onClick={studioFocus=!studioFocus}){Text(if(focused)tr("Exit focus mode","Focusmodus sluiten")else tr("Enter focus mode","Focusmodus openen"))}
          CommentaryBooth(dutch,initialTab=4)
+        } else if(page==4) {
+         MediaCentre(dutch)
         } else if(page==5) {
          Text(labels[5], style=MaterialTheme.typography.headlineMedium)
          Text("Version " + packageManager.getPackageInfo(packageName, 0).versionName)
@@ -497,4 +499,112 @@ private fun StrategyGraph(label:String,values:List<Double>,reference:List<Double
   line(values,Color(0xFF65E8FF))
  }
  Text(String.format(java.util.Locale.US,"%.1f – %.1f",low,high)+" • "+(if(reference!=null)"A / B" else "B"),style=MaterialTheme.typography.bodySmall)
+}
+
+private data class NewsAssignment(val title:String,val nl:String,val brief:String,val briefNl:String,val script:String,val scriptNl:String)
+private val newsAssignments=listOf(
+ NewsAssignment("Race preview","Racevoorbeschouwing","Fictional briefing: Monza, dry start, rain possible halfway, two rivals on the front row. Explain the stakes without predicting a winner.","Fictieve briefing: Monza, droge start, mogelijk regen halverwege, twee rivalen op de eerste rij. Leg uit wat er op het spel staat.","Welcome to Monza. Today the front row sets up an intriguing battle.\n\nThe key strategic question is...\n\nWatch out for...","Welkom in Monza. De eerste startrij belooft een spannend duel.\n\nDe belangrijkste strategische vraag is...\n\nLet vooral op..."),
+ NewsAssignment("Breaking news","Laatste nieuws","Fictional briefing: rain has arrived on lap 24. The leader has stayed out while the second driver has stopped for intermediates. Distinguish facts from speculation.","Fictieve briefing: regen in ronde 24. De leider rijdt door, de tweede coureur stopt voor intermediates. Scheid feiten van speculatie.","We have an important update from the circuit.\n\nWhat we know is...\n\nWhat remains uncertain is...","We hebben belangrijk nieuws vanaf het circuit.\n\nWat we weten is...\n\nWat nog onzeker is..."),
+ NewsAssignment("Post-race report","Raceverslag","Fictional briefing: driver A wins after starting fourth. Driver B finishes second after a late stop. Driver C retires with an unspecified mechanical problem.","Fictieve briefing: coureur A wint vanaf plek vier. Coureur B wordt tweede na een late stop. Coureur C valt uit met een onbekend technisch probleem.","The chequered flag has fallen.\n\nThe turning point of the race was...\n\nThe result means...","De finishvlag is gevallen.\n\nHet keerpunt van de race was...\n\nDe uitslag betekent..."),
+ NewsAssignment("Press conference","Persconferentie","Fictional briefing: interview a driver who lost the lead during a pit stop. Prepare open questions without inventing their answers.","Fictieve briefing: interview een coureur die de leiding verloor tijdens een pitstop. Bedenk open vragen zonder antwoorden te verzinnen.","Thank you for joining us.\n\nHow did you experience the race from the cockpit?\n\nWhat influenced the timing of your stop?\n\nWhat would you change next time?","Bedankt dat je er bent.\n\nHoe beleefde je de race vanuit de cockpit?\n\nWat bepaalde het moment van je pitstop?\n\nWat zou je volgende keer anders doen?")
+)
+@Composable
+private fun MediaCentre(dutch:Boolean){
+ fun tr(en:String,nl:String)=if(dutch)nl else en
+ val context=LocalContext.current
+ val prefs=context.getSharedPreferences("media_centre_v1",0)
+ var assignment by rememberSaveable{mutableStateOf(0)}
+ var mode by rememberSaveable{mutableStateOf(0)}
+ val item=newsAssignments[assignment]
+ val key="script_"+assignment+"_"+dutch
+ var script by remember(key){mutableStateOf(prefs.getString(key,if(dutch)item.scriptNl else item.script)?: "")}
+ var speed by rememberSaveable{mutableStateOf(110f)}
+ var font by rememberSaveable{mutableStateOf(28f)}
+ var scrolling by remember{mutableStateOf(false)}
+ val scroll=rememberScrollState()
+ var recording by remember{mutableStateOf<android.media.MediaRecorder?>(null)}
+ var pending by remember{mutableStateOf<java.io.File?>(null)}
+ var player by remember{mutableStateOf<android.media.MediaPlayer?>(null)}
+ var status by remember{mutableStateOf("")}
+ var revision by remember{mutableStateOf(0)}
+ val folder=remember{java.io.File(context.filesDir,"media_centre").apply{mkdirs()}}
+ fun stopPlayer(){runCatching{player?.release()};player=null}
+ fun finish(save:Boolean){
+  val rec=recording?:return
+  val file=pending
+  val ok=runCatching{rec.stop()}.isSuccess
+  runCatching{rec.release()};recording=null;pending=null
+  if(save && ok && file!=null && file.length()>0){
+   val target=java.io.File(folder,file.name.removeSuffix(".part")+".m4a")
+   if(file.renameTo(target)){prefs.edit().putString(target.name,if(dutch)item.nl else item.title).apply();revision++;status=tr("Presentation saved","Presentatie opgeslagen")}else{status=tr("Could not save recording","Opname kon niet worden opgeslagen")}
+  }else{file?.delete();status=tr("Recording discarded or too short","Opname verwijderd of te kort")}
+ }
+ fun start(){
+  if(recording!=null)return
+  stopPlayer()
+  val file=java.io.File(folder,"news_"+System.currentTimeMillis()+".part")
+  var rec:android.media.MediaRecorder?=null
+  try{
+   rec=if(android.os.Build.VERSION.SDK_INT>=31)android.media.MediaRecorder(context)else android.media.MediaRecorder()
+   rec.setAudioSource(android.media.MediaRecorder.AudioSource.MIC)
+   rec.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4)
+   rec.setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC)
+   rec.setOutputFile(file.absolutePath);rec.prepare();rec.start()
+   pending=file;recording=rec;status=""
+  }catch(e:Exception){runCatching{rec?.release()};file.delete();status=tr("Microphone unavailable","Microfoon niet beschikbaar")}
+ }
+ val permission=androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()){granted->if(granted)start()else status=tr("Microphone permission denied","Microfoontoegang geweigerd")}
+ DisposableEffect(Unit){onDispose{finish(false);stopPlayer()}}
+ LaunchedEffect(scrolling,speed,mode){
+  while(scrolling && mode==1 && scroll.value<scroll.maxValue){
+   scroll.scrollTo((scroll.value+maxOf(1,(speed/45).toInt())).coerceAtMost(scroll.maxValue));kotlinx.coroutines.delay(30)
+  }
+  scrolling=false
+ }
+ Text("APEX / MEDIA CENTRE",style=MaterialTheme.typography.headlineMedium,color=Color(0xFF35B6CE))
+ Text(tr("Your motorsport newsroom","Jouw motorsportredactie"))
+ Row(horizontalArrangement=Arrangement.spacedBy(5.dp)){
+  listOf(tr("Newsroom","Redactie"),tr("On air","Live"),tr("Archive","Archief")).forEachIndexed{i,label->FilterChip(selected=mode==i,enabled=recording==null,onClick={scrolling=false;mode=i;stopPlayer()},label={Text(label)})}
+ }
+ if(mode==0){
+  for(i in newsAssignments.indices){
+   OutlinedButton(modifier=Modifier.fillMaxWidth(),onClick={assignment=i}){Text((if(assignment==i)"● " else "")+if(dutch)newsAssignments[i].nl else newsAssignments[i].title)}
+  }
+  Card(Modifier.fillMaxWidth()){Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+   Text(tr("EDITORIAL BRIEF","REDACTIONELE BRIEFING"),fontWeight=FontWeight.Bold)
+   Text(if(dutch)item.briefNl else item.brief)
+   OutlinedTextField(value=script,onValueChange={script=it.take(16000);prefs.edit().putString(key,script).apply()},modifier=Modifier.fillMaxWidth(),minLines=6,label={Text(tr("Your script","Jouw script"))})
+   Button(onClick={mode=1}){Text(tr("Open teleprompter","Open teleprompter"))}
+  }}
+ }else if(mode==1){
+  Text(if(dutch)item.nl else item.title,style=MaterialTheme.typography.titleLarge)
+  Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=Color(0xFF101620),contentColor=Color.White)){
+   Column(Modifier.padding(16.dp)){
+    Text(if(recording!=null)"● REC" else "STANDBY",color=if(recording!=null)Color(0xFFFF4055)else Color(0xFF65E8FF),fontWeight=FontWeight.Bold)
+    Box(Modifier.fillMaxWidth().height(280.dp).verticalScroll(scroll)){Text(script,fontSize=font.sp,lineHeight=(font*1.5f).sp)}
+   }
+  }
+  Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+   OutlinedButton(onClick={scrolling=!scrolling}){Text(if(scrolling)tr("Pause scroll","Pauze")else tr("Scroll","Scroll"))}
+   val scope=rememberCoroutineScope()
+   OutlinedButton(onClick={scrolling=false;scope.launch{scroll.scrollTo(0)}}){Text(tr("Rewind","Terug"))}
+  }
+  Text(tr("Scroll speed","Scrollsnelheid"));Slider(value=speed,onValueChange={speed=it},valueRange=45f..240f)
+  Text(tr("Text size","Tekstgrootte"));Slider(value=font,onValueChange={font=it},valueRange=18f..44f)
+  if(recording==null)Button(onClick={if(context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==android.content.pm.PackageManager.PERMISSION_GRANTED)start()else permission.launch(android.Manifest.permission.RECORD_AUDIO)}){Text(tr("Record presentation","Neem presentatie op"))}
+  else Button(onClick={scrolling=false;finish(true)}){Text(tr("Stop and save","Stop en bewaar"))}
+ }else{
+  val files=remember(revision,mode){folder.listFiles()?.filter{it.extension=="m4a"}?.sortedByDescending{it.lastModified()}?:emptyList()}
+  if(files.isEmpty())Text(tr("Your recorded presentations will appear here.","Je opgenomen presentaties verschijnen hier."))
+  for(file in files)Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
+   Text(prefs.getString(file.name,file.name)?:file.name,fontWeight=FontWeight.Bold)
+   Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(file.lastModified())))
+   Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+    OutlinedButton(onClick={stopPlayer();runCatching{val p=android.media.MediaPlayer();player=p;p.setDataSource(file.absolutePath);p.prepare();p.start()}.onFailure{stopPlayer();status=tr("Playback failed","Afspelen mislukt")}}){Text(tr("Play","Afspelen"))}
+    OutlinedButton(onClick={stopPlayer()}){Text("Stop")}
+   }
+  }}
+ }
+ if(status.isNotBlank())Text(status)
+ Text(tr("All scripts and audio stay on this device. Training briefings are fictional.","Alle scripts en audio blijven op dit apparaat. Trainingsbriefings zijn fictief."),style=MaterialTheme.typography.bodySmall)
 }
