@@ -332,8 +332,10 @@ private val labTyres=listOf(
  LabCompound("Intermediate","Intermediate",2.0,.035,Color(0xFF55D98B)),
  LabCompound("Wet","Regen",4.0,.028,Color(0xFF488AFF))
 )
+private data class LabCircuit(val name:String,val laps:Int,val pace:Double,val wear:Double,val pit:Double)
+private val labCircuits=listOf(LabCircuit("Monza",53,81.0,1.0,23.5),LabCircuit("Spa",44,108.0,.95,22.0),LabCircuit("Silverstone",52,90.0,1.15,22.5),LabCircuit("Suzuka",53,94.0,1.12,23.0),LabCircuit("Monaco",78,75.0,.75,20.0),LabCircuit("Zandvoort",72,73.0,1.05,21.0))
 private data class StrategyRun(val pace:List<Double>,val life:List<Double>,val cumulative:List<Double>,val stops:List<Int>,val exhausted:Int)
-private fun calculateStrategy(laps:Int,first:Int,second:Int,third:Int,stop:Int,stop2:Int,rain:Int,rainLap:Int,traffic:Int,safetyLap:Int):StrategyRun{
+private fun calculateStrategy(laps:Int,first:Int,second:Int,third:Int,stop:Int,stop2:Int,rain:Int,rainLap:Int,traffic:Int,safetyLap:Int,circuit:LabCircuit=labCircuits[0],rival:List<Double>?=null):StrategyRun{
  val pace=mutableListOf<Double>();val life=mutableListOf<Double>();val cumulative=mutableListOf<Double>();val stops=mutableListOf<Int>()
  var tyre=first;var wear=0.0;var total=0.0;var exhausted=0
  for(lap in 1..laps){
@@ -343,11 +345,12 @@ private fun calculateStrategy(laps:Int,first:Int,second:Int,third:Int,stop:Int,s
   val water=if(lap>=rainLap)rain/100.0 else 0.0
   val weather=when(tyre){0,1,2->water*water*24;3->kotlin.math.abs(water-.45)*9;else->kotlin.math.abs(water-.85)*10}
   val neutral=safetyLap>0 && lap in safetyLap..safetyLap+2
-  val lapTime=81.0+t.pace+wear*3+maxOf(0.0,wear-1)*12+weather+traffic*.04
-  val pitLoss=if(pit){if(neutral)12.0 else 23.5}else 0.0
-  val elapsed=(if(neutral)maxOf(125.0,lapTime)else lapTime)+pitLoss
+  val gap=if(lap>1 && rival!=null)total-rival[lap-2] else 999.0
+  val lapTime=circuit.pace+t.pace+wear*3+maxOf(0.0,wear-1)*12+weather+traffic*.04*(if(gap in 0.0..2.0)1.0 else .15)
+  val pitLoss=if(pit){if(neutral)circuit.pit*.51 else circuit.pit}else 0.0
+  val elapsed=(if(neutral)maxOf(circuit.pace*1.54,lapTime)else lapTime)+pitLoss
   total+=elapsed
-  wear+=t.wear*(if(neutral).35 else 1.0)*(if(tyre>=3 && water<.2)2.5 else 1.0)
+  wear+=t.wear*circuit.wear*(if(neutral).35 else 1.0)*(if(tyre>=3 && water<.2)2.5 else 1.0)
   if(wear>1)exhausted++
   pace.add(elapsed);life.add((1-wear).coerceIn(0.0,1.0)*100);cumulative.add(total)
  }
@@ -363,7 +366,9 @@ private fun StrategyLab(dutch:Boolean){
   FilterChip(selected=guided,onClick={guided=true},label={Text(tr("Guided experiments","Begeleide oefeningen"))})
  }
  if(guided){GuidedStrategy(dutch);return}
- var laps by rememberSaveable{mutableStateOf(53)}
+ var circuitIndex by rememberSaveable{mutableStateOf(0)}
+ val circuit=labCircuits[circuitIndex]
+ val laps=circuit.laps
  var first by rememberSaveable{mutableStateOf(1)}
  var second by rememberSaveable{mutableStateOf(2)}
  var third by rememberSaveable{mutableStateOf(0)}
@@ -375,14 +380,19 @@ private fun StrategyLab(dutch:Boolean){
  var traffic by rememberSaveable{mutableStateOf(0)}
  var safety by rememberSaveable{mutableStateOf(false)}
  var safetyLap by rememberSaveable{mutableStateOf(19)}
+ val prefs=LocalContext.current.getSharedPreferences("strategy_sandbox_v3",0)
+ var saved by remember{mutableStateOf(prefs.getString("experiment","")?:"")}
+ var rivalStop by rememberSaveable{mutableStateOf(24)}
+ var rivalTyre by rememberSaveable{mutableStateOf(2)}
+ val rival=remember(circuit,rivalStop,rivalTyre,rain,rainLap,traffic,safety,safetyLap){calculateStrategy(laps,1,rivalTyre,0,rivalStop,-1,rain,rainLap,traffic,if(safety)safetyLap else -1,circuit)}
  var baseline by remember{mutableStateOf<StrategyRun?>(null)}
  var baselineConditions by remember{mutableStateOf("")}
- val conditions="$laps/$rain/$rainLap/$traffic/$safety/$safetyLap"
- val run=remember(laps,first,second,third,stop,two,stop2,rain,rainLap,traffic,safety,safetyLap){calculateStrategy(laps,first,second,third,stop,if(two)stop2 else -1,rain,rainLap,traffic,if(safety)safetyLap else -1)}
+ val conditions="$circuitIndex/$rain/$rainLap/$traffic/$safety/$safetyLap/$rivalStop/$rivalTyre"
+ val run=remember(circuit,first,second,third,stop,two,stop2,rain,rainLap,traffic,safety,safetyLap,rival){calculateStrategy(laps,first,second,third,stop,if(two)stop2 else -1,rain,rainLap,traffic,if(safety)safetyLap else -1,circuit,rival.cumulative)}
  fun time(v:Double)="%d:%05.2f".format(java.util.Locale.US,(v/60).toInt(),v%60)
  Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=Color(0xFF151C29),contentColor=Color.White)){
   Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-   Text("PIT WALL / MONZA",color=Color(0xFF35B6CE),fontWeight=FontWeight.Bold)
+   Text("PIT WALL / "+circuit.name.uppercase(),color=Color(0xFF35B6CE),fontWeight=FontWeight.Bold)
    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
     Column{Text(tr("Projected race time","Verwachte racetijd"));Text(time(run.cumulative.last()),style=MaterialTheme.typography.headlineMedium,color=Color(0xFF65E8FF))}
     Column{Text(tr("Stops","Stops"));Text(run.stops.size.toString(),style=MaterialTheme.typography.headlineMedium)}
@@ -403,6 +413,18 @@ private fun StrategyLab(dutch:Boolean){
    OutlinedButton(onClick={baseline=run;baselineConditions=conditions}){Text(tr("Save as comparison A","Bewaar als vergelijking A"))}
   }
  }
+ Text(tr("Circuit","Circuit"),style=MaterialTheme.typography.titleLarge)
+ for(group in listOf(0..2,3..5))Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
+  for(i in group)FilterChip(selected=circuitIndex==i,onClick={circuitIndex=i;val n=labCircuits[i].laps;stop=stop.coerceIn(1,n-2);stop2=stop2.coerceIn(stop+1,n-1);rainLap=rainLap.coerceIn(1,n);safetyLap=safetyLap.coerceIn(1,n);rivalStop=rivalStop.coerceIn(1,n-1)},label={Text(labCircuits[i].name)})
+ }
+ Text(tr("Rival strategy","Strategie tegenstander"),style=MaterialTheme.typography.titleLarge)
+ StrategySlider(tr("Rival pit lap","Pitronde tegenstander"),rivalStop,1,laps-1){rivalStop=it}
+ StrategyTyrePicker(tr("Rival second compound","Tweede compound tegenstander"),rivalTyre,dutch){rivalTyre=it}
+ val delta=run.cumulative.zip(rival.cumulative){a,b->a-b}
+ StrategyGraph(tr("Gap to rival at lap end (s)","Verschil met tegenstander per ronde (s)"),delta,List(laps){0.0})
+ Text(tr("Finish gap (negative = ahead)","Finishverschil (negatief = voor)")+": "+String.format(java.util.Locale.US,"%+.2fs",delta.last()))
+ Text(tr("Estimated gap after first pit lap","Geschat verschil na eerste pitronde")+": "+String.format(java.util.Locale.US,"%+.2fs",delta[stop]))
+ Text(tr("Gap after both first stops","Verschil na beide eerste stops")+": "+String.format(java.util.Locale.US,"%+.2fs",delta[maxOf(stop,rivalStop)]))
  Text(tr("Strategy controls","Strategiebediening"),style=MaterialTheme.typography.titleLarge)
  StrategyTyrePicker(tr("Starting compound","Startcompound"),first,dutch){first=it}
  StrategySlider(tr("First pit lap","Eerste pitronde"),stop,1,if(two)stop2-1 else laps-1){stop=it}
@@ -415,11 +437,35 @@ private fun StrategyLab(dutch:Boolean){
  StrategySlider(tr("Traffic intensity (%)","Verkeersdrukte (%)"),traffic,0,100){traffic=it}
  Row(verticalAlignment=Alignment.CenterVertically){Text(tr("Safety car (3 laps)","Safetycar (3 ronden)"),Modifier.weight(1f));Switch(checked=safety,onCheckedChange={safety=it})}
  if(safety)StrategySlider(tr("Safety car lap","Safetycar-ronde"),safetyLap,1,laps){safetyLap=it}
+ var recommendation by remember(conditions,first,second,third,two){mutableStateOf<List<Int>?>(null)}
+ val scope=rememberCoroutineScope()
+ var optimizing by remember{mutableStateOf(false)}
+ OutlinedButton(enabled=!optimizing,onClick={
+  optimizing=true
+  scope.launch{
+   try{recommendation=withContext(Dispatchers.Default){
+    var best=Double.POSITIVE_INFINITY;var pick=emptyList<Int>()
+    for(a in 1 until laps){val candidates=if(two)(a+1 until laps).toList()else listOf(-1)
+     for(b in candidates){val trial=calculateStrategy(laps,first,second,third,a,b,rain,rainLap,traffic,if(safety)safetyLap else -1,circuit,rival.cumulative)
+      if(trial.exhausted==0 && trial.cumulative.last()<best){best=trial.cumulative.last();pick=listOf(a,b)}
+     }
+    };pick
+   }}finally{optimizing=false}
+  }
+ }){Text(if(optimizing)tr("Calculating","Berekenen")else tr("Find best pit windows","Zoek beste pitvensters"))}
+ recommendation?.let{pick->if(pick.isEmpty())Text(tr("No plan within modeled tyre life for these compounds.","Geen plan binnen gemodelleerd bandenleven voor deze compounds."))else{
+  Text(tr("Suggested pit laps","Voorgestelde pitronde(s)")+": "+pick.filter{it>0}.joinToString())
+  TextButton(onClick={stop=pick[0].coerceIn(1,laps-1);if(two)stop2=pick[1].coerceIn(stop+1,laps-1)}){Text(tr("Apply suggestion","Pas voorstel toe"))}
+ }}
+ Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+  OutlinedButton(onClick={saved=listOf(circuitIndex,first,second,third,stop,if(two)1 else 0,stop2,rain,rainLap,traffic,if(safety)1 else 0,safetyLap,rivalStop,rivalTyre).joinToString(",");prefs.edit().putString("experiment",saved).apply()}){Text(tr("Save experiment","Bewaar experiment"))}
+  OutlinedButton(enabled=saved.isNotEmpty(),onClick={val v=saved.split(",").mapNotNull{it.toIntOrNull()};if(v.size==14){circuitIndex=v[0];first=v[1];second=v[2];third=v[3];stop=v[4];two=v[5]==1;stop2=v[6];rain=v[7];rainLap=v[8];traffic=v[9];safety=v[10]==1;safetyLap=v[11];rivalStop=v[12];rivalTyre=v[13]}}){Text(tr("Load","Laad"))}
+ }
  Text(tr("Engineering debrief","Engineering-evaluatie"),style=MaterialTheme.typography.titleLarge)
  Text(tr("Laps beyond modeled tyre life","Ronden voorbij gemodelleerd bandenleven")+": ${run.exhausted}",color=if(run.exhausted>0)Color(0xFFFF4055)else MaterialTheme.colorScheme.onSurface)
  Text(tr("Try changing one variable at a time. Compare total time, tyre life and pit losses.","Verander één variabele tegelijk. Vergelijk totaaltijd, bandenleven en pitverlies."))
- Text(tr("Simplified offline model. Traffic is a uniform pace penalty; safety car and weather are scripted. No real race predictions or regulations validation.","Vereenvoudigd offline model. Verkeer is een uniforme tijdstraf; safetycar en weer zijn ingesteld. Geen echte racevoorspellingen of reglementencontrole."),style=MaterialTheme.typography.bodySmall)
- OutlinedButton(onClick={first=1;second=2;third=0;stop=18;stop2=36;two=false;rain=0;rainLap=25;traffic=0;safety=false;safetyLap=19;baseline=null}){Text(tr("Reset experiment","Reset experiment"))}
+ Text(tr("Simplified offline model. Traffic is a proximity-based pace penalty against one modeled rival; circuit parameters, safety car and weather are illustrative. No real race predictions or regulations validation.","Vereenvoudigd offline model. Verkeer is een tijdstraf op basis van afstand tot één tegenstander; circuitparameters, safetycar en weer zijn illustratief. Geen echte racevoorspellingen of reglementencontrole."),style=MaterialTheme.typography.bodySmall)
+ OutlinedButton(onClick={circuitIndex=0;rivalStop=24;rivalTyre=2;first=1;second=2;third=0;stop=18;stop2=36;two=false;rain=0;rainLap=25;traffic=0;safety=false;safetyLap=19;baseline=null}){Text(tr("Reset experiment","Reset experiment"))}
 }
 @Composable
 private fun StrategySlider(label:String,value:Int,min:Int,max:Int,onChange:(Int)->Unit){
