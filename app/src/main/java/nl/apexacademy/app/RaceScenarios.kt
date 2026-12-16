@@ -443,6 +443,12 @@ private class TrackGeometry(val length:Double,circuit:CircuitSpec) {
    val angle=kotlin.math.atan2((a.x*b.y-a.y*b.x).toDouble(),(a.x*b.x+a.y*b.y).toDouble())
    curvature[i]=angle/(4*length/count)
   }
+  val raw=curvature.copyOf()
+  for(i in 0 until count){
+   var sum=0.0;var weights=0.0
+   for(j in -4..4){val w=(5-kotlin.math.abs(j)).toDouble();sum+=raw[(i+j+count)%count]*w;weights+=w}
+   curvature[i]=sum/weights
+  }
  }
  fun bend(d:Double):Double {
   val p=((d%length+length)%length)/length*count
@@ -741,12 +747,19 @@ private class RaceEngine(seed:Int,private val training:Int=0,private val totalLa
    val wetSkill=1.0+moisture*(d.wet-90)*.004
    val grip=a.tyre.surface(moisture)*(1.0-a.wear*.35)*machine.grip*wetSkill
    val base=limit(a.distance,a.lane,grip)*(0.94+(d.pace-90)*.002)*machine.straight*(1-a.damage*.45)
-   var desired=base
-   for(k in 1..8){
-    val look=k*20.0
-    val corner=limit(a.distance+look,a.lane,a.tyre.surface(water(a.distance+look))*(1-a.wear*.35)*machine.grip*wetSkill)
-    desired=minOf(desired,kotlin.math.sqrt(corner*corner+2*10.0*grip*look*geometry.scale(a.distance+look/2,a.lane)))
+   val braking=12.0*grip.coerceIn(.25,1.0)
+   var safe=limit(a.distance,a.lane,grip)*.96
+   var tight=false
+   // Sample at finer than the curvature grid; reserve braking capacity for traffic and lateral load.
+   for(k in 1..80){
+    val look=k*5.0
+    val futureGrip=a.tyre.surface(water(a.distance+look))*(1-a.wear*.35)*machine.grip*wetSkill
+    val corner=minOf(limit(a.distance+look,a.lane,futureGrip),limit(a.distance+look,a.target,futureGrip))*.94
+    val effectiveLook=(look-a.speed*.18).coerceAtLeast(0.0)
+    safe=minOf(safe,kotlin.math.sqrt(corner*corner+2*braking*.72*effectiveLook*.65))
+    if(look<maxOf(45.0,a.speed*1.5) && corner<45.0)tight=true
    }
+   var desired=minOf(base,safe)
    if(ahead!=null && g in 9.0..45.0){
     desired*=if(limit(a.distance)>65)1.035 else .96
    }
@@ -754,31 +767,37 @@ private class RaceEngine(seed:Int,private val training:Int=0,private val totalLa
    var action=if(ahead!=null && g in 9.0..45.0 && limit(a.distance)>65)"SLIPSTREAM" else "RACE"
    val aggression=.65+(dna.aggression-80)*.025
    val behind=old.filter{it.id!=a.id && !it.retired && it.finishRank==0 && it.pitRemaining<=0 && gap(it,a) in 7.0..(16.0+(dna.defence-80)*.4) && it.speed>a.speed+1.5}.minByOrNull{gap(it,a)}
-   if(behind!=null && limit(a.distance)<65 && kotlin.math.abs(behind.lane-a.lane)>2.4 && gap(behind,a)>14){
+   if(!tight && behind!=null && limit(a.distance)<65 && kotlin.math.abs(behind.lane-a.lane)>2.4 && gap(behind,a)>14){
     val defend=behind.lane.coerceIn(-3.8,3.8)
     if(old.none{b->b.id!=a.id && b.finishRank==0 && b.pitRemaining<=0 && kotlin.math.abs(b.lane-defend)<2.5 && minOf(gap(a,b),gap(b,a))<15}){
      target=defend;action="DEFEND"
     }
    }
-   if(ahead!=null && g<maxOf(14.0,a.speed*aggression) && desired>ahead.speed+(1.2-(dna.aggression-80)*.035)) {
+   if(!tight && ahead!=null && g<maxOf(14.0,a.speed*aggression) && desired>ahead.speed+(1.2-(dna.aggression-80)*.035)) {
     val alternate=if(a.lane<0)3.8 else -3.8
     val clear=old.none{b->b.id!=a.id && b.finishRank==0 && kotlin.math.abs(b.lane-alternate)<2.5 && (gap(a,b)<18 || gap(b,a)<12)}
     if(clear){target=alternate;action="ATTACK"}else{action="FOLLOW"}
    }
+   if(tight){target=a.lane;action="CORNER"}
    if(control!="GREEN"){target=a.lane;action=control}
    val lane=a.lane+(target-a.lane).coerceIn(-dt*2.8,dt*2.8)
    if(ahead!=null && g<maxOf(9.0,a.speed*.65) && kotlin.math.abs(ahead.lane-lane)<2.4){
     desired=minOf(desired,maxOf(0.0,ahead.speed+(g-7.0)*.7));if(action!="ATTACK")action="FOLLOW"
    }
+   desired=minOf(desired,safe)
+   if(ahead!=null && kotlin.math.abs(ahead.lane-lane)<2.4){
+    val available=(g-8.0-a.speed*.15).coerceAtLeast(0.0)
+    desired=minOf(desired,kotlin.math.sqrt(ahead.speed*ahead.speed+2*braking*.65*available))
+   }
    if(control!="GREEN"){
     desired=minOf(desired,when(control){"RED"->0.0;"VSC"->45.0;else->35.0})
     action=control
    }
-   val speed=(a.speed+(desired-a.speed).coerceIn(-12*grip.coerceIn(.25,1.0)*dt,(5.5*machine.acceleration*(if(time<5) .9+(dna.launch-80)*.008 else 1.0))*dt)).coerceAtLeast(0.0)
+   val speed=(a.speed+(desired-a.speed).coerceIn(-braking*dt,(5.5*machine.acceleration*(if(time<5) .9+(dna.launch-80)*.008 else 1.0))*dt)).coerceAtLeast(0.0)
    val ratio=speed/limit(a.distance,a.lane,grip).coerceAtLeast(1.0)
    val aquaplane=moisture>.65 && a.tyre.ordinal<3 && speed>55
-   val overload=if(aquaplane || (kotlin.math.abs(geometry.bend(a.distance))>.001 && ratio>1.18)) a.overload+dt else (a.overload-dt*2).coerceAtLeast(0.0)
-   if(time>5 && overload>0.45+(d.consistency-80).coerceAtLeast(0)*.025){return@map incident(a,if(aquaplane)"lost control on slicks in standing water" else "lost control after sustained cornering overload",if(aquaplane)"controle verloren op slicks in stilstaand water" else "controle verloren door te hoge bochtsnelheid",((ratio-1)*.65).coerceIn(.08,.85))}
+   val overload=if(aquaplane || (kotlin.math.abs(geometry.bend(a.distance))>.001 && ratio>1.30)) a.overload+dt else (a.overload-dt*2).coerceAtLeast(0.0)
+   if(time>5 && overload>(if(aquaplane).45 else .95)+(d.consistency-80).coerceAtLeast(0)*.025){return@map incident(a,if(aquaplane)"lost control on slicks in standing water" else "lost control after sustained cornering overload",if(aquaplane)"controle verloren op slicks in stilstaand water" else "controle verloren door te hoge bochtsnelheid",((ratio-1)*.65).coerceIn(.08,.85))}
    a.copy(overload=overload,distance=advance(a,speed,lane,dt),speed=speed,lane=lane,target=target,action=action,wear=(a.wear+dt*(a.tyre.degradation(moisture)+speed*.000003)*machine.wear*(1.0-(dna.tyreCare-90)*.012)).coerceAtMost(1.0))
   }
   // Reject moves into occupied space, including simultaneous lane changes.
