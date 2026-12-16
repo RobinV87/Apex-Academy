@@ -146,6 +146,8 @@ class MainActivity : ComponentActivity() {
           completed = completed + id
           prefs.edit().putStringSet("knowledge_completed", completed).apply()
          }
+        } else if(page==3) {
+         StrategyLab(dutch)
         } else if(page==6) {
          TextButton(onClick={studioFocus=!studioFocus}){Text(if(focused)tr("Exit focus mode","Focusmodus sluiten")else tr("Enter focus mode","Focusmodus openen"))}
          CommentaryBooth(dutch,initialTab=4)
@@ -266,4 +268,58 @@ private fun findAcademyUpdate(installed: String): AcademyUpdate? {
   }
   return null
  } finally { connection.disconnect() }
+}
+
+private data class StrategyExercise(val title:String,val titleNl:String,val brief:String,val briefNl:String,val lap:Int,val total:Int,val age:Int,val remaining:Int,val gap:Double,val loss:Double,val options:List<String>,val optionsNl:List<String>,val costs:List<Double>,val explanations:List<String>,val explanationsNl:List<String>)
+private val strategyExercises=listOf(
+ StrategyExercise("The undercut","De undercut","The leader is slowing on old tyres. You have clear air after a stop.","De leider vertraagt op oude banden. Na een stop heb je vrije baan.",18,53,18,38,2.4,23.5,listOf("Pit now for hard tyres","Wait three laps","Pit for soft tyres"),listOf("Nu naar harde banden","Wacht drie ronden","Naar zachte banden"),listOf(23.5+35*.35,23.5+3*1.4+32*.35,2*23.5+35*.1),listOf("Fresh tyres can recover time while the rival stays out. The hard compound can reach the finish in this model.","Waiting costs time on worn tyres.","The soft tyre needs another stop in this model."),listOf("Verse banden winnen tijd terwijl de rivaal doorrijdt. Hard haalt in dit model de finish.","Wachten kost tijd op versleten banden.","Zacht vereist in dit model nog een stop.")),
+ StrategyExercise("Rain is arriving","Regen op komst","Rain is increasing. Slicks lose four seconds per lap over the next three laps compared with intermediates. Both strategies need one stop.","De regen neemt toe. Slicks verliezen de komende drie ronden vier seconden per ronde ten opzichte van intermediates. Beide strategieën vereisen één stop.",27,45,12,65,5.0,21.0,listOf("Fit intermediates now","Wait three laps","Fit full wets now"),listOf("Nu intermediates","Wacht drie ronden","Nu regenbanden"),listOf(21.0,21.0+3*4,21.0+18*.8),listOf("Intermediates suit the modeled damp conditions.","Waiting loses twelve seconds before the stop.","Full wets are slower on the modeled damp surface."),listOf("Intermediates passen bij de gemodelleerde vochtige baan.","Wachten kost twaalf seconden voor de stop.","Regenbanden zijn trager op de gemodelleerde vochtige baan.")),
+ StrategyExercise("Safety car opportunity","Safetycar-kans","A safety car reduces pit loss to twelve seconds. You need one more stop and have enough tyre life to finish after it.","Een safetycar verlaagt pitverlies tot twaalf seconden. Je hebt nog één stop nodig en kunt daarna de finish halen.",32,50,20,30,3.2,12.0,listOf("Pit under safety car","Wait for green flag","Stay out without stopping"),listOf("Stop onder safetycar","Wacht op groen","Rijd door zonder stop"),listOf(12.0,23.0,18*1.6),listOf("The neutralised field reduces the relative cost of a stop.","A green flag stop costs eleven seconds more in this model.","Old tyres lose time over the remaining laps; this is a pace-only comparison, not a legality check."),listOf("Het geneutraliseerde veld verlaagt het relatieve pitverlies.","Een stop onder groen kost in dit model elf seconden meer.","Oude banden verliezen tijd; dit vergelijkt tempo, niet reglementen."))
+)
+@Composable
+private fun StrategyLab(dutch:Boolean){
+ fun tr(en:String,nl:String)=if(dutch)nl else en
+ val prefs=LocalContext.current.getSharedPreferences("strategy_lab_v1",0)
+ var index by rememberSaveable{mutableStateOf(0)}
+ var selected by rememberSaveable{mutableStateOf(-1)}
+ var completed by remember{mutableStateOf(prefs.getStringSet("completed",emptySet())?.toSet()?:emptySet())}
+ val e=strategyExercises[index]
+ val best=e.costs.minOrNull()?:0.0
+ Text("APEX / STRATEGY LAB",style=MaterialTheme.typography.headlineMedium,color=MaterialTheme.colorScheme.primary)
+ Text(tr("Think like a race engineer","Denk als een race-engineer"))
+ Text(tr("Completed scenarios","Voltooide scenario's")+": ${completed.size} / ${strategyExercises.size}")
+ LinearProgressIndicator(progress={completed.size.toFloat()/strategyExercises.size},modifier=Modifier.fillMaxWidth())
+ Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+  for(i in strategyExercises.indices)FilterChip(selected=index==i,onClick={index=i;selected=-1},label={Text("${i+1}")})
+ }
+ Card(Modifier.fillMaxWidth()){
+  Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+   Text(if(dutch)e.titleNl else e.title,style=MaterialTheme.typography.headlineSmall)
+   Text(tr("Lap","Ronde")+" ${e.lap} / ${e.total} • P2 • +${e.gap}s")
+   Text(tr("Medium tyres","Medium banden")+" • ${e.age} "+tr("laps old","ronden oud"))
+   LinearProgressIndicator(progress={e.remaining/100f},modifier=Modifier.fillMaxWidth(),color=Color(0xFFFFC447))
+   Text("${e.remaining}% "+tr("tyre life remaining","bandenleven over"))
+   Text(tr("Pit time loss","Pitverlies")+": ${e.loss}s")
+   HorizontalDivider()
+   Text(tr("PIT WALL BRIEFING","PITMUURBRIEFING"),fontWeight=FontWeight.Bold,color=MaterialTheme.colorScheme.primary)
+   Text(if(dutch)e.briefNl else e.brief)
+   for(i in e.options.indices){
+    OutlinedButton(modifier=Modifier.fillMaxWidth(),enabled=selected<0,onClick={selected=i;completed=completed+index.toString();prefs.edit().putStringSet("completed",completed).apply()}){Text(if(dutch)e.optionsNl[i]else e.options[i])}
+   }
+   if(selected>=0){
+    HorizontalDivider()
+    Text(if(e.costs[selected]==best)tr("Best modeled decision","Beste gemodelleerde keuze")else tr("Alternative decision","Alternatieve keuze"),fontWeight=FontWeight.Bold)
+    Text(if(dutch)e.explanationsNl[selected]else e.explanations[selected])
+    for(i in e.costs.indices){
+     Text((if(dutch)e.optionsNl[i]else e.options[i])+" • +"+String.format(java.util.Locale.US,"%.1fs",e.costs[i]-best),color=if(e.costs[i]==best)Color(0xFF55D98B)else MaterialTheme.colorScheme.onSurface)
+    }
+    Text(tr("Commentary challenge: explain the decision, its risk and its likely consequence in 30 seconds.","Commentaaropdracht: leg de keuze, het risico en het waarschijnlijke gevolg uit in 30 seconden."))
+    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+     OutlinedButton(onClick={selected=-1}){Text(tr("Retry","Opnieuw"))}
+     Button(onClick={index=(index+1)%strategyExercises.size;selected=-1}){Text(tr("Next scenario","Volgend scenario"))}
+    }
+   }
+  }
+ }
+ Text(tr("Training model: illustrative time costs, not live race predictions. Lower modeled time cost is better.","Trainingsmodel: illustratieve tijdkosten, geen live racevoorspellingen. Lagere gemodelleerde tijdkosten zijn beter."),style=MaterialTheme.typography.bodySmall)
 }
