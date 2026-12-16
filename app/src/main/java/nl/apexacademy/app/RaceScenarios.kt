@@ -25,6 +25,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
 
 internal data class RaceFrame(val lap:Int,val order:List<Int>,val gaps:List<Double>,val tyres:List<String>,val flag:String,val en:String,val nl:String)
 internal data class RaceScenario(val en:String,val nl:String,val frames:List<RaceFrame>)
@@ -56,11 +60,14 @@ private val scenarios=listOf(
 internal fun RaceScenarios(dutch:Boolean,initialMode:Int=0,onTelemetry:((org.json.JSONObject)->Unit)?=null) {
  fun tr(en:String,nl:String)=if(dutch) nl else en
  var mode by rememberSaveable { mutableStateOf(initialMode) }
+ var lab by rememberSaveable { mutableStateOf(false) }
+ if(lab){TextButton(onClick={lab=false}){Text(tr("Return to race","Terug naar race"))};SimulationLab(dutch);return}
  Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
  FilterChip(selected=mode==0,onClick={mode=0},label={Text(tr("Live Race","Live race"))})
  FilterChip(selected=mode==1,onClick={mode=1},label={Text(tr("Custom GP","Eigen GP"))})
  FilterChip(selected=mode==2,onClick={mode=2},label={Text(tr("Training","Training"))})
  }
+ if(mode==1)TextButton(onClick={lab=true}){Text(tr("Engineering • Simulation Lab","Engineering • Simulatielab"))}
  var legacy by rememberSaveable { mutableStateOf(false) }
  if(mode==2) {
   TextButton(onClick={legacy=!legacy}){Text(if(legacy)tr("Physics training","Fysicatraining")else tr("Classic exercises","Klassieke oefeningen"))}
@@ -513,12 +520,18 @@ private class RaceEngine(seed:Int,private val training:Int=0,private val totalLa
  private var redUntil=0.0
  val controlFlag:String get()=when{time<redUntil->"RED";time<safetyUntil->"VSC";time<yellowUntil->"YELLOW";else->"GREEN"}
  private var previousControl="GREEN"
+ var totalIncidents=0
+  private set
+ var cornerIncidents=0
+  private set
  val incidentLog=mutableListOf<String>()
  private fun incident(a:Agent,reason:String,nl:String,severity:Double):Agent {
   val damage=(a.damage+severity).coerceAtMost(1.0)
   val retired=damage>=.8
   val name=grid[a.id].name
   val message=name+": "+reason+if(retired) " • retired" else " • recovering"
+  totalIncidents++
+  if(message.contains("cornering"))cornerIncidents++
   incidentLog.add("${time.toInt()}s • $message • severity ${severity}")
   while(incidentLog.size>40)incidentLog.removeAt(0)
   yellowUntil=maxOf(yellowUntil,time+if(retired)25.0 else 8.0)
@@ -1142,3 +1155,74 @@ private val carDNA=mapOf(
 11 to CarDNA(0.960,0.980,0.970,1.040),
 77 to CarDNA(0.960,0.980,0.970,1.040)
 )
+
+private data class LabResult(val circuit:String,val weather:Int,val seed:Int,val complete:Boolean,val finished:Int,val retired:Int,val incidents:Int,val corners:Int,val fastest:Double,val stops:Int,val violations:Int,val seconds:Double)
+@Composable
+private fun SimulationLab(dutch:Boolean){
+ fun tr(en:String,nl:String)=if(dutch)nl else en
+ val scope=rememberCoroutineScope()
+ var job by remember{mutableStateOf<kotlinx.coroutines.Job?>(null)}
+ var running by remember{mutableStateOf(false)}
+ var allWeather by rememberSaveable{mutableStateOf(false)}
+ var seeds by rememberSaveable{mutableStateOf(1)}
+ var results by remember{mutableStateOf(emptyList<LabResult>())}
+ var error by remember{mutableStateOf<String?>(null)}
+ val total=circuits.size*seeds*(if(allWeather)3 else 1)
+ Text("APEX SIM LAB",color=Color(0xFF35B6CE),fontWeight=FontWeight.Bold,fontSize=24.sp)
+ Text(tr("Deterministic three-lap races • actual race engine • fixed 30 Hz","Reproduceerbare races van drie ronden • echte race-engine • 30 Hz"))
+ Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+  FilterChip(selected=!allWeather,onClick={allWeather=false},enabled=!running,label={Text(tr("Dry","Droog"))})
+  FilterChip(selected=allWeather,onClick={allWeather=true},enabled=!running,label={Text(tr("All weather","Alle weersomstandigheden"))})
+ }
+ Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+  for(n in listOf(1,3,5))FilterChip(selected=seeds==n,onClick={seeds=n},enabled=!running,label={Text("$n seeds")})
+ }
+ Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+  Button(enabled=!running,onClick={
+   results=emptyList();error=null;running=true
+   val count=seeds;val weather=if(allWeather)listOf(0,1,2)else listOf(0)
+   job=scope.launch{
+    try{
+     for(c in circuits)for(w in weather)for(seed in 1..count){
+      val result=withContext(Dispatchers.Default){
+       val e=RaceEngine(seed,0,3,w,c)
+       var violations=0
+       var ticks=0
+       while(!e.complete && e.time<1800 && ticks<54000){
+        if(ticks%120==0)ensureActive()
+        val previous=e.cars.associateBy{it.id}
+        e.tick(1.0/30.0);ticks++
+        for(a in e.cars){
+         val prior=previous.getValue(a.id)
+         if(!a.distance.isFinite() || !a.speed.isFinite() || a.speed<0 || a.distance<prior.distance-.1 || a.wear !in 0.0..1.0)violations++
+        }
+       }
+       val ranks=e.cars.map{it.finishRank}.filter{it>0}
+       if(ranks.sorted()!=(1..ranks.size).toList())violations++
+       LabResult(c.name,w,seed,e.complete,ranks.size,e.cars.count{it.retired},e.totalIncidents,e.cornerIncidents,e.fastestLap,e.cars.sumOf{it.stops},violations,e.time)
+      }
+      results=results+result
+     }
+    }catch(e:kotlinx.coroutines.CancellationException){throw e}
+    catch(e:Exception){error=e.message?:e.javaClass.simpleName}
+    finally{running=false}
+   }
+  }){Text(tr("Run batch","Start batch"))}
+  OutlinedButton(enabled=running,onClick={job?.cancel()}){Text(tr("Cancel","Annuleren"))}
+ }
+ LinearProgressIndicator(progress={results.size.toFloat()/total.coerceAtLeast(1)},modifier=Modifier.fillMaxWidth())
+ Text("${results.size} / $total")
+ error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
+ if(results.isNotEmpty()){
+  Text(tr("Completed races","Voltooide races")+": ${results.count{it.complete}} / ${results.size}")
+  Text(tr("Finished drivers","Gefinishte coureurs")+": ${results.sumOf{it.finished}} / ${results.size*grid.size}")
+  Text(tr("Incidents","Incidenten")+": ${results.sumOf{it.incidents}} • "+tr("Cornering","Bochten")+": ${results.sumOf{it.corners}}")
+  Text(tr("Physics violations","Fysicafouten")+": ${results.sumOf{it.violations}}",color=if(results.any{it.violations>0})Color(0xFFFF4055)else Color(0xFF55D98B))
+  for(r in results){
+   HorizontalDivider()
+   Text(r.circuit+" • "+listOf(tr("Dry","Droog"),tr("Changing","Wisselend"),tr("Wet","Nat"))[r.weather]+" • seed "+r.seed,fontWeight=FontWeight.Bold)
+   Text("FIN ${r.finished} / DNF ${r.retired} • INC ${r.incidents} • COR ${r.corners} • PIT ${r.stops}",fontSize=12.sp)
+   Text("FL "+lapTime(r.fastest)+" • "+(if(r.complete)tr("Complete","Voltooid")else tr("TIMEOUT","TIJDSLIMIET"))+" • ${r.violations} "+tr("violations","fouten"),fontSize=12.sp)
+  }
+ }
+}
